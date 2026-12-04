@@ -181,10 +181,13 @@ HIDDEN_IMPORTS = [
     'api.calibration',
     'api.alignment',
     'api.processing',
+    'api.analysis',
     # Service 模块
     'services.panel_service',
     'services.capture_service',
     'services.alignment_service',
+    'services.multiband_image',
+    'services.spatial_service',
     # 其他可能需要的模块
     'scipy',
     'scipy.ndimage',

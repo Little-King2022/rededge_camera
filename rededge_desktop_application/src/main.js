@@ -5,10 +5,11 @@ import App from './App.vue'
 import router from './router'
 import i18n from './i18n'
 import 'ant-design-vue/dist/reset.css'
+import './styles/workspace-theme.css'
 
-// 配置 message 从导航栏下方弹出（导航栏高度 72px + 间距 8px）
+// 配置 message 从顶部上下文栏下方弹出（56px + 间距 10px）
 message.config({
-	top: '80px'
+	top: '66px'
 })
 
 if (import.meta.env.DEV) {

@@ -23,7 +23,10 @@ const store = new Store({
       admin_server_enabled: FORCED_ADMIN_SERVER_ENABLED,
       admin_heartbeat_interval: '300000',
       client_registered: 'false',
-      last_heartbeat_at: null
+      last_heartbeat_at: null,
+      // 项目工作空间根目录
+      workspace_root_directory: '',
+      active_project_id: null
     },
     recent_captures: [],
     download_queue: [],
@@ -53,7 +56,13 @@ const store = new Store({
     // 光谱分析任务记录
     analysis_jobs: [],
     // 地块记录
-    field_records: []
+    field_records: [],
+    // 项目管理记录
+    projects: [],
+    // 数据集记录（原始数据 / 定标数据 / 配准数据 / 正射影像）
+    datasets: [],
+    // 地块级时序分析记录
+    field_timeseries_records: []
   }
 })
 
@@ -726,7 +735,16 @@ class DatabaseService {
     const newJob = {
       id,
       job_id: job.job_id,
-      tif_path: job.tif_path,
+      project_id: job.project_id ?? null,
+      dataset_id: job.dataset_id ?? null,
+      field_id: job.field_id ?? null,
+      field_match_mode: job.field_match_mode || 'auto',
+      observation_date: job.observation_date || null,
+      growth_stage: job.growth_stage || '',
+      analysis_mode: job.analysis_mode || 'spectral',
+      tif_path: job.tif_path || '',
+      tif_paths: job.tif_paths || [],
+      input_directory: job.input_directory || null,
       index_type: job.index_type,
       index_name: job.index_name || job.index_type.toUpperCase(),
       custom_formula: job.custom_formula || null,
@@ -747,18 +765,27 @@ class DatabaseService {
     return id
   }
 
+  getAnalysisJobByJobId(jobId) {
+    const jobs = this.getAllAnalysisJobs()
+    return jobs.find(j => j.job_id === jobId) || null
+  }
+
   updateAnalysisJobByJobId(jobId, updates) {
     const jobs = this.getAllAnalysisJobs()
     const index = jobs.findIndex(j => j.job_id === jobId)
 
-    if (index === -1) return
+    if (index === -1) return null
 
     jobs[index] = { ...jobs[index], ...updates }
     this.store.set('analysis_jobs', jobs)
+    return jobs[index]
   }
 
-  getRecentAnalysisJobs(limit = 50) {
-    const jobs = this.getAllAnalysisJobs()
+  getRecentAnalysisJobs(limit = 50, projectId = null) {
+    let jobs = this.getAllAnalysisJobs()
+    if (projectId !== null && projectId !== undefined) {
+      jobs = jobs.filter(j => !j.project_id || j.project_id === projectId)
+    }
     return jobs.slice(-limit).reverse()
   }
 
@@ -769,8 +796,10 @@ class DatabaseService {
   }
 
   // ========== Field Records ==========
-  getAllFields() {
-    return this.store.get('field_records', [])
+  getAllFields(projectId = null) {
+    const all = this.store.get('field_records', [])
+    if (projectId === null || projectId === undefined) return all
+    return all.filter(f => !f.projectId || f.projectId === projectId)
   }
 
   getField(id) {
@@ -782,6 +811,7 @@ class DatabaseService {
     const now = new Date().toISOString()
     const newField = {
       id,
+      projectId: field.projectId ?? null,
       fieldNumber: field.fieldNumber || '',
       name: field.name || '',
       area: field.area || 0,
@@ -789,6 +819,9 @@ class DatabaseService {
       center: field.center || null,
       cropType: field.cropType || '',
       cropVariety: field.cropVariety || '',
+      plantingDate: field.plantingDate || '',
+      growthStage: field.growthStage || '',
+      soilType: field.soilType || '',
       notes: field.notes || '',
       createdAt: now,
       updatedAt: now
@@ -811,6 +844,274 @@ class DatabaseService {
   deleteField(id) {
     const fields = this.getAllFields()
     this.store.set('field_records', fields.filter(f => f.id !== id))
+    // Also clean up associated time-series records
+    const ts = this.getAllTimeSeriesRecords()
+    this.store.set('field_timeseries_records', ts.filter(r => r.fieldId !== id))
+  }
+
+  // ========== Projects Repository ==========
+  getAllProjects() {
+    return this.store.get('projects', [])
+  }
+
+  getProject(id) {
+    return this.getAllProjects().find(p => p.id === Number(id)) || null
+  }
+
+  getActiveProjectId() {
+    const raw = this.getSetting('active_project_id')
+    if (raw === null || raw === undefined || raw === '') return null
+    const parsed = Number(raw)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+
+  getActiveProject() {
+    const activeId = this.getActiveProjectId()
+    const projects = this.getAllProjects()
+    if (activeId) {
+      const found = projects.find(p => p.id === activeId)
+      if (found) return found
+    }
+    return projects[0] || null
+  }
+
+  setActiveProjectId(id) {
+    this.setSetting('active_project_id', id !== null && id !== undefined ? Number(id) : null)
+  }
+
+  createProject(project) {
+    const projects = this.getAllProjects()
+    const id = this._getNextId('projects')
+    const now = new Date().toISOString()
+
+    const newProject = {
+      id,
+      name: project.name || `项目 #${id}`,
+      code: project.code || `PRJ_${id}`,
+      cropType: project.cropType || '',
+      season: project.season || `${new Date().getFullYear()}年度`,
+      location: project.location || '',
+      workspaceDir: project.workspaceDir || '',
+      description: project.description || '',
+      status: project.status || 'active',
+      defaultCalibrationId: project.defaultCalibrationId ?? null,
+      defaultWarpMatrixId: project.defaultWarpMatrixId ?? null,
+      createdAt: now,
+      updatedAt: now
+    }
+
+    projects.push(newProject)
+    this.store.set('projects', projects)
+
+    if (!this.getActiveProjectId()) {
+      this.setActiveProjectId(id)
+    }
+
+    return newProject
+  }
+
+  updateProject(id, updates) {
+    const projects = this.getAllProjects()
+    const idx = projects.findIndex(p => p.id === Number(id))
+    if (idx === -1) return null
+    projects[idx] = {
+      ...projects[idx],
+      ...updates,
+      id: projects[idx].id,
+      updatedAt: new Date().toISOString()
+    }
+    this.store.set('projects', projects)
+    return projects[idx]
+  }
+
+  deleteProject(id) {
+    const targetId = Number(id)
+    const projects = this.getAllProjects().filter(p => p.id !== targetId)
+    this.store.set('projects', projects)
+    if (this.getActiveProjectId() === targetId) {
+      this.setActiveProjectId(projects[0]?.id ?? null)
+    }
+    // Unbind or remove project-scoped dataset entries (keep disk files intact!)
+    const datasets = this.getAllDatasets().filter(d => d.projectId !== targetId)
+    this.store.set('datasets', datasets)
+  }
+
+  // ========== Datasets Repository (Raw & Processed Data Management) ==========
+  getAllDatasets(filters = {}) {
+    let list = this.store.get('datasets', [])
+    if (filters.projectId !== undefined && filters.projectId !== null) {
+      list = list.filter(d => d.projectId === Number(filters.projectId))
+    }
+    if (filters.type) {
+      if (Array.isArray(filters.type)) {
+        list = list.filter(d => filters.type.includes(d.type))
+      } else {
+        list = list.filter(d => d.type === filters.type)
+      }
+    }
+    if (filters.fieldId !== undefined && filters.fieldId !== null) {
+      list = list.filter(d => d.fieldId === Number(filters.fieldId))
+    }
+    return list
+  }
+
+  getDataset(id) {
+    return this.getAllDatasets().find(d => d.id === Number(id)) || null
+  }
+
+  createDataset(ds) {
+    const datasets = this.store.get('datasets', [])
+    const id = this._getNextId('datasets')
+    const now = new Date().toISOString()
+
+    const newDataset = {
+      id,
+      projectId: ds.projectId !== undefined && ds.projectId !== null ? Number(ds.projectId) : null,
+      fieldId: ds.fieldId !== undefined && ds.fieldId !== null ? Number(ds.fieldId) : null,
+      name: ds.name || `数据集 #${id}`,
+      type: ds.type || 'raw', // 'raw' | 'calibrated' | 'aligned' | 'orthomosaic'
+      storageMode: ds.storageMode || 'external', // 'managed' | 'external'
+      directoryPath: ds.directoryPath || '',
+      targetPath: ds.targetPath || ds.directoryPath || '',
+      acquisitionDate: ds.acquisitionDate || now.slice(0, 10),
+      growthStage: ds.growthStage || '',
+      captureCount: ds.captureCount || 0,
+      rawCaptureCount: ds.rawCaptureCount || 0,
+      stackedTifCount: ds.stackedTifCount || 0,
+      totalTifFiles: ds.totalTifFiles || 0,
+      totalBytes: ds.totalBytes || 0,
+      hasGeoReference: Boolean(ds.hasGeoReference),
+      hasGpsExif: Boolean(ds.hasGpsExif),
+      gpsBounds: ds.gpsBounds || null,
+      sampleItems: Array.isArray(ds.sampleItems) ? ds.sampleItems.slice(0, 80) : [],
+      sourceDatasetId: ds.sourceDatasetId ?? null,
+      calibrationId: ds.calibrationId ?? null,
+      warpMatrixId: ds.warpMatrixId ?? null,
+      notes: ds.notes || '',
+      createdAt: now,
+      updatedAt: now
+    }
+
+    datasets.push(newDataset)
+    this.store.set('datasets', datasets)
+    return newDataset
+  }
+
+  updateDataset(id, updates) {
+    const datasets = this.store.get('datasets', [])
+    const idx = datasets.findIndex(d => d.id === Number(id))
+    if (idx === -1) return null
+    datasets[idx] = {
+      ...datasets[idx],
+      ...updates,
+      id: datasets[idx].id,
+      updatedAt: new Date().toISOString()
+    }
+    this.store.set('datasets', datasets)
+    return datasets[idx]
+  }
+
+  deleteDataset(id) {
+    const datasets = this.store.get('datasets', []).filter(d => d.id !== Number(id))
+    this.store.set('datasets', datasets)
+  }
+
+  // ========== Field Time-Series Records Repository ==========
+  getAllTimeSeriesRecords(filters = {}) {
+    let list = this.store.get('field_timeseries_records', [])
+    if (filters.projectId !== undefined && filters.projectId !== null) {
+      list = list.filter(r => !r.projectId || r.projectId === Number(filters.projectId))
+    }
+    if (filters.fieldId !== undefined && filters.fieldId !== null) {
+      if (Array.isArray(filters.fieldId)) {
+        const ids = filters.fieldId.map(Number)
+        list = list.filter(r => ids.includes(Number(r.fieldId)))
+      } else {
+        list = list.filter(r => Number(r.fieldId) === Number(filters.fieldId))
+      }
+    }
+    if (filters.indexType) {
+      list = list.filter(r => r.indexType === filters.indexType)
+    }
+    if (filters.metricType) {
+      list = list.filter(r => r.metricType === filters.metricType)
+    }
+    return [...list].sort((a, b) => String(a.observationDate || '').localeCompare(String(b.observationDate || '')))
+  }
+
+  getTimeSeriesRecord(id) {
+    return this.store.get('field_timeseries_records', []).find(r => r.id === Number(id)) || null
+  }
+
+  createTimeSeriesRecord(rec) {
+    const records = this.store.get('field_timeseries_records', [])
+    const now = new Date().toISOString()
+
+    // Deduplicate if same analysisJobId + fieldId + indexType already persisted
+    if (rec.analysisJobId) {
+      const existingIdx = records.findIndex(
+        r => r.analysisJobId === rec.analysisJobId &&
+             Number(r.fieldId) === Number(rec.fieldId) &&
+             r.indexType === rec.indexType
+      )
+      if (existingIdx !== -1) {
+        records[existingIdx] = {
+          ...records[existingIdx],
+          ...rec,
+          id: records[existingIdx].id,
+          updatedAt: now
+        }
+        this.store.set('field_timeseries_records', records)
+        return records[existingIdx]
+      }
+    }
+
+    const id = this._getNextId('field_timeseries_records')
+    const newRecord = {
+      id,
+      projectId: rec.projectId !== undefined && rec.projectId !== null ? Number(rec.projectId) : null,
+      fieldId: Number(rec.fieldId),
+      datasetId: rec.datasetId !== undefined && rec.datasetId !== null ? Number(rec.datasetId) : null,
+      analysisJobId: rec.analysisJobId || null,
+      observationDate: rec.observationDate || now.slice(0, 10),
+      growthStage: rec.growthStage || '',
+      metricType: rec.metricType || 'spectral',
+      indexType: rec.indexType || 'ndvi',
+      indexName: rec.indexName || (rec.indexType || 'NDVI').toUpperCase(),
+      unit: rec.unit || '',
+      matchMethod: rec.matchMethod || 'manual', // 'geotiff_mask' | 'exif_gps' | 'manual'
+      sampleCount: rec.sampleCount || 1,
+      stats: rec.stats || {},
+      histogram: rec.histogram || null,
+      previewPngPath: rec.previewPngPath || null,
+      resultTifPath: rec.resultTifPath || null,
+      notes: rec.notes || '',
+      createdAt: now,
+      updatedAt: now
+    }
+
+    records.push(newRecord)
+    this.store.set('field_timeseries_records', records)
+    return newRecord
+  }
+
+  updateTimeSeriesRecord(id, updates) {
+    const records = this.store.get('field_timeseries_records', [])
+    const idx = records.findIndex(r => r.id === Number(id))
+    if (idx === -1) return null
+    records[idx] = {
+      ...records[idx],
+      ...updates,
+      id: records[idx].id,
+      updatedAt: new Date().toISOString()
+    }
+    this.store.set('field_timeseries_records', records)
+    return records[idx]
+  }
+
+  deleteTimeSeriesRecord(id) {
+    const records = this.store.get('field_timeseries_records', []).filter(r => r.id !== Number(id))
+    this.store.set('field_timeseries_records', records)
   }
 
   close() {

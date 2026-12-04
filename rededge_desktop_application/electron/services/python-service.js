@@ -162,27 +162,37 @@ class PythonServiceManager {
           stdio: ['ignore', 'pipe', 'pipe']
         })
       } else {
-        // 开发环境：使用conda环境运行Python脚本
+        // 开发环境：优先使用可用的 conda 环境，否则回退到当前系统 Python
         const appPath = path.join(servicePath, 'app.py')
-        const condaPath = "D:\\anaconda3\\Scripts\\conda.exe"
-        const condaEnv = "micasense"
-        const condaLower = condaPath.toLowerCase()
-        const needsShell = condaLower.endsWith('.bat') || condaLower.endsWith('.cmd')
-        console.log(`[PythonService] Using conda: ${condaPath} (env: ${condaEnv})`)
+        const condaPath = this.getCondaPath()
+        const condaEnv = process.env.REDEDGE_CONDA_ENV || 'micasense'
+        const envConfig = {
+          ...process.env,
+          PYTHON_SERVICE_PORT: String(PYTHON_SERVICE_PORT),
+          FLASK_DEBUG: 'false'
+        }
 
-        // 使用 conda run 命令（跨平台兼容）
-        this.process = spawn(condaPath, ['run', '-n', condaEnv, '--no-capture-output', 'python', appPath], {
-          cwd: servicePath,
-          env: {
-            ...process.env,
-            PYTHON_SERVICE_PORT: String(PYTHON_SERVICE_PORT),
-            FLASK_DEBUG: 'false'
-          },
-          stdio: ['ignore', 'pipe', 'pipe'],
-          windowsHide: true,
-          shell: needsShell
-        })
-        
+        if (condaPath && fs.existsSync(condaPath)) {
+          const condaLower = condaPath.toLowerCase()
+          const needsShell = condaLower.endsWith('.bat') || condaLower.endsWith('.cmd')
+          console.log(`[PythonService] Using conda: ${condaPath} (env: ${condaEnv})`)
+
+          this.process = spawn(condaPath, ['run', '-n', condaEnv, '--no-capture-output', 'python', appPath], {
+            cwd: servicePath,
+            env: envConfig,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            windowsHide: true,
+            shell: needsShell
+          })
+        } else {
+          console.log(`[PythonService] Conda not found, using Python executable: ${pythonExe}`)
+          this.process = spawn(pythonExe, [appPath], {
+            cwd: servicePath,
+            env: envConfig,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            windowsHide: true
+          })
+        }
       }
 
       // 监听输出
@@ -579,6 +589,16 @@ class PythonServiceManager {
   }
 
   /**
+   * 检查单个 TIF 文件的波段数与基本信息
+   */
+  async checkTifBands(filePath) {
+    return this.request('/api/alignment/check-tif-bands', {
+      method: 'POST',
+      body: { file_path: filePath }
+    })
+  }
+
+  /**
    * 启动批处理任务
    */
   async startProcessing(inputDirectory, outputDirectory, options = {}) {
@@ -589,6 +609,7 @@ class PythonServiceManager {
         output_directory: outputDirectory,
         panel_image_paths: options.panelImagePaths,
         panel_reflectances: options.panelReflectances,
+        panel_irradiance: options.panelIrradiance,
         warp_matrices_path: options.warpMatricesPath,
         options: options.processingOptions
       }
@@ -619,18 +640,35 @@ class PythonServiceManager {
   }
 
   /**
-   * 提交光谱分析任务
+   * 扫描并解析数据集目录或单张影像元数据
+   */
+  async inspectDataset(targetPath) {
+    return this.request('/api/analysis/inspect-dataset', {
+      method: 'POST',
+      body: { path: targetPath }
+    })
+  }
+
+  /**
+   * 提交光谱分析或农情模型任务（支持单张、多张、数据集目录及地块空间关联）
    */
   async submitAnalysisJob(params) {
     return this.request('/api/analysis/submit', {
       method: 'POST',
       body: {
         tif_path: params.tifPath,
+        tif_paths: params.tifPaths,
+        input_directory: params.inputDirectory,
+        analysis_mode: params.analysisMode,
         index_type: params.indexType,
         custom_formula: params.customFormula,
         output_dir: params.outputDir,
         output_basename: params.outputBasename,
-        colormap: params.colormap
+        colormap: params.colormap,
+        fields: params.fields,
+        field_match_mode: params.fieldMatchMode,
+        target_field_id: params.targetFieldId,
+        vegetation_threshold: params.vegetationThreshold
       }
     })
   }

@@ -193,9 +193,11 @@ import {
 } from '@ant-design/icons-vue'
 import AMapLoader from '@amap/amap-jsapi-loader'
 import { useAnalysisStore } from '../../stores/analysis'
+import { useProjectStore } from '../../stores/project'
 
 const { t } = useI18n()
 const store = useAnalysisStore()
+const projectStore = useProjectStore()
 const emit = defineEmits(['saved'])
 
 const mapContainer = ref(null)
@@ -594,12 +596,13 @@ async function handleSaveAll() {
     let savedCount = 0
     for (const poly of drawnPolygons.value) {
       const result = await store.createField({
+        projectId: projectStore.activeProjectId ?? null,
         fieldNumber: poly.fieldNumber,
         name: poly.name,
         area: poly.area,
         coordinates: JSON.parse(JSON.stringify(poly.coordinates)),
         center: JSON.parse(JSON.stringify(poly.center)),
-        cropType: poly.cropType,
+        cropType: poly.cropType || projectStore.activeProject?.cropType || '',
         cropVariety: poly.cropVariety,
         notes: poly.notes
       })

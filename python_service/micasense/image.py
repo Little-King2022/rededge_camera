@@ -50,16 +50,16 @@ def rotations_degrees_to_rotation_matrix(rotation_degrees):
     sy = np.sin(np.deg2rad(rotation_degrees[1]))
     sz = np.sin(np.deg2rad(rotation_degrees[2]))
 
-    Rx = np.mat([1, 0, 0,
-                 0, cx, -sx,
-                 0, sx, cx]).reshape(3, 3)
-    Ry = np.mat([cy, 0, sy,
-                 0, 1, 0,
-                 -sy, 0, cy]).reshape(3, 3)
-    Rz = np.mat([cz, -sz, 0,
-                 sz, cz, 0,
-                 0, 0, 1]).reshape(3, 3)
-    R = Rx * Ry * Rz
+    Rx = np.array([1, 0, 0,
+                   0, cx, -sx,
+                   0, sx, cx], dtype=np.float64).reshape(3, 3)
+    Ry = np.array([cy, 0, sy,
+                   0, 1, 0,
+                   -sy, 0, cy], dtype=np.float64).reshape(3, 3)
+    Rz = np.array([cz, -sz, 0,
+                   sz, cz, 0,
+                   0, 0, 1], dtype=np.float64).reshape(3, 3)
+    R = Rx @ Ry @ Rz
     return R
 
 
@@ -230,7 +230,24 @@ class Image(object):
                 else:
                     self.__raw_image = rawpy.imread(self.path).raw_image
             except ImportError:
-                self.__raw_image = cv2.imread(self.path, -1)
+                # 兼容 Windows 中文/非 ASCII 路径：优先使用 tifffile 读取 TIFF，回退到 np.fromfile + cv2.imdecode
+                img_data = None
+                lower_path = self.path.lower()
+                if lower_path.endswith(('.tif', '.tiff')):
+                    try:
+                        import tifffile
+                        img_data = tifffile.imread(self.path)
+                    except Exception:
+                        img_data = None
+                if img_data is None:
+                    buf = np.fromfile(self.path, dtype=np.uint8)
+                    if buf.size > 0:
+                        img_data = cv2.imdecode(buf, cv2.IMREAD_UNCHANGED)
+                if img_data is None:
+                    img_data = cv2.imread(self.path, -1)
+                if img_data is None:
+                    raise IOError("Could not open image at path {}".format(self.path))
+                self.__raw_image = img_data
             except IOError:
                 print(("Could not open image at path {}".format(self.path)))
                 raise

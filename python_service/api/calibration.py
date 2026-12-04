@@ -35,7 +35,7 @@ def detect_qr():
         }
     """
     try:
-        data = request.get_json()
+        data = request.get_json() or {}
 
         if 'image' not in data:
             return jsonify({'success': False, 'error': 'Missing image data'}), 400
@@ -85,7 +85,7 @@ def detect_from_files():
         }
     """
     try:
-        data = request.get_json()
+        data = request.get_json() or {}
 
         if 'panel_image_paths' not in data:
             return jsonify({'success': False, 'error': 'Missing panel_image_paths'}), 400
@@ -158,7 +158,7 @@ def calculate_irradiance():
         }
     """
     try:
-        data = request.get_json()
+        data = request.get_json() or {}
 
         if 'panel_image_paths' not in data:
             return jsonify({'success': False, 'error': 'Missing panel_image_paths'}), 400
@@ -202,7 +202,7 @@ def parse_serial():
         }
     """
     try:
-        data = request.get_json()
+        data = request.get_json() or {}
 
         if 'serial' not in data:
             return jsonify({'success': False, 'error': 'Missing serial'}), 400

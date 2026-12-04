@@ -49,9 +49,13 @@ class PanelService:
         # 如果是base64，先解码
         if isinstance(image_data, str):
             import base64
+            if ',' in image_data and image_data.startswith('data:'):
+                image_data = image_data.split(',', 1)[1]
             img_bytes = base64.b64decode(image_data)
             nparr = np.frombuffer(img_bytes, np.uint8)
             image = cv2.imdecode(nparr, cv2.IMREAD_GRAYSCALE)
+            if image is None:
+                return {'success': False, 'error': 'Failed to decode input image'}
         elif len(image_data.shape) == 3:
             image = cv2.cvtColor(image_data, cv2.COLOR_BGR2GRAY)
         else:
@@ -59,7 +63,12 @@ class PanelService:
 
         # 转换为8位图像
         if image.dtype != np.uint8:
-            image = ((image - image.min()) / (image.max() - image.min()) * 255).astype(np.uint8)
+            imin = float(image.min())
+            imax = float(image.max())
+            if imax > imin:
+                image = ((image - imin) / (imax - imin) * 255).astype(np.uint8)
+            else:
+                image = np.zeros(image.shape, dtype=np.uint8)
 
         # 解码QR码
         decoded = pyzbar.decode(image, symbols=[pyzbar.ZBarSymbol.QRCODE])

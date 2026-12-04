@@ -1,0 +1,291 @@
+/* ==========================================================================
+   RedEdge Agritech Remote Sensing Workspace — Global Design System
+   Light Scientific Botanical Theme (#1B4332 / #2D6A4F / #40916C / #F3F6F4)
+   ========================================================================== */
+
+:root {
+  --agy-primary: #2d6a4f;
+  --agy-primary-hover: #40916c;
+  --agy-primary-light: #e9f5ee;
+  --agy-primary-border: #b7e4c7;
+  --agy-sidebar-bg-start: #12291e;
+  --agy-sidebar-bg-mid: #193b2b;
+  --agy-sidebar-bg-end: #10241a;
+  --agy-canvas-bg: #f3f6f4;
+  --agy-surface: #ffffff;
+  --agy-surface-subtle: #f8faf9;
+  --agy-border: #e4ebe7;
+  --agy-border-strong: #cfdbd4;
+  --agy-text-primary: #16241d;
+  --agy-text-secondary: #4a5d53;
+  --agy-text-muted: #7b8e84;
+  --agy-shadow-sm: 0 1px 3px rgba(18, 41, 30, 0.05), 0 1px 2px rgba(18, 41, 30, 0.03);
+  --agy-shadow-md: 0 6px 20px rgba(18, 41, 30, 0.07), 0 2px 6px rgba(18, 41, 30, 0.04);
+  --agy-shadow-lg: 0 14px 34px rgba(18, 41, 30, 0.11);
+  --agy-radius-sm: 6px;
+  --agy-radius-md: 10px;
+  --agy-radius-lg: 14px;
+  --header-height: 56px;
+  --statusbar-height: 32px;
+  --panel-height: calc(100vh - var(--header-height) - var(--statusbar-height) - 32px);
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  background: var(--agy-canvas-bg);
+  color: var(--agy-text-primary);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Refined custom scrollbars across the workspace */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(45, 106, 79, 0.22);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(45, 106, 79, 0.42);
+}
+
+/* Global Ant Design Card & Table Elevations */
+.ant-card {
+  border-radius: var(--agy-radius-md) !important;
+  border: 1px solid var(--agy-border) !important;
+  box-shadow: var(--agy-shadow-sm);
+  transition: box-shadow 0.22s ease, border-color 0.22s ease;
+}
+
+.ant-card:hover {
+  box-shadow: 0 4px 14px rgba(18, 41, 30, 0.06);
+}
+
+.ant-card-head {
+  border-bottom: 1px solid #edf2ef !important;
+  min-height: 46px !important;
+  padding: 0 16px !important;
+}
+
+.ant-card-head-title {
+  font-weight: 600 !important;
+  color: var(--agy-text-primary) !important;
+  font-size: 14px !important;
+}
+
+.ant-table-wrapper .ant-table-thead > tr > th {
+  background: #f6f9f7 !important;
+  color: var(--agy-text-secondary) !important;
+  font-weight: 600 !important;
+  font-size: 13px;
+  border-bottom: 1px solid var(--agy-border) !important;
+}
+
+.ant-btn {
+  font-weight: 500;
+  box-shadow: none !important;
+}
+
+.ant-btn-primary {
+  box-shadow: 0 2px 6px rgba(45, 106, 79, 0.22) !important;
+}
+
+.ant-btn-primary:hover {
+  box-shadow: 0 4px 10px rgba(45, 106, 79, 0.3) !important;
+}
+
+.ant-modal .ant-modal-content {
+  border-radius: var(--agy-radius-lg) !important;
+  box-shadow: var(--agy-shadow-lg) !important;
+}
+
+/* Workspace Reusable Page Primitives */
+.ws-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 100%;
+}
+
+.ws-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  background: var(--agy-surface);
+  border: 1px solid var(--agy-border);
+  border-radius: var(--agy-radius-md);
+  padding: 14px 20px;
+  box-shadow: var(--agy-shadow-sm);
+}
+
+.ws-page-title-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ws-page-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #e9f5ee 0%, #d8f3dc 100%);
+  color: var(--agy-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.ws-page-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--agy-text-primary);
+  line-height: 1.3;
+  margin: 0;
+}
+
+.ws-page-subtitle {
+  font-size: 12.5px;
+  color: var(--agy-text-muted);
+  margin-top: 2px;
+}
+
+/* KPI Stat Card */
+.ws-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.ws-stat-card {
+  background: var(--agy-surface);
+  border: 1px solid var(--agy-border);
+  border-radius: var(--agy-radius-md);
+  padding: 16px 18px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  box-shadow: var(--agy-shadow-sm);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.ws-stat-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--agy-shadow-md);
+  border-color: var(--agy-primary-border);
+}
+
+.ws-stat-label {
+  font-size: 12.5px;
+  color: var(--agy-text-muted);
+  font-weight: 500;
+}
+
+.ws-stat-value {
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--agy-text-primary);
+  line-height: 1.25;
+  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ws-stat-foot {
+  font-size: 12px;
+  color: var(--agy-text-secondary);
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ws-stat-badge {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 19px;
+  flex-shrink: 0;
+}
+
+/* Segmented Sub-Nav Bar */
+.ws-subnav {
+  display: inline-flex;
+  align-items: center;
+  background: #eaf0ec;
+  padding: 4px;
+  border-radius: 9px;
+  gap: 4px;
+}
+
+.ws-subnav-item {
+  padding: 6px 14px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--agy-text-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.18s ease;
+  user-select: none;
+  border: none;
+  background: transparent;
+}
+
+.ws-subnav-item:hover {
+  color: var(--agy-primary);
+}
+
+.ws-subnav-item.active {
+  background: #ffffff;
+  color: var(--agy-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(18, 41, 30, 0.08);
+}
+
+/* Smooth Route Transitions */
+.ws-route-enter-active,
+.ws-route-leave-active {
+  transition: opacity 0.18s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ws-route-enter-from {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+.ws-route-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+/* Utility Helpers */
+.mb-0 { margin-bottom: 0 !important; }
+.mb-2 { margin-bottom: 8px !important; }
+.mb-3 { margin-bottom: 12px !important; }
+.mt-2 { margin-top: 8px !important; }
+.mt-3 { margin-top: 12px !important; }

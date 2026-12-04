@@ -192,6 +192,22 @@ const cpuUsage = computed(() => {
 const currentPageHelp = computed(() => {
   const route = router.currentRoute.value.path
   const helpMap = {
+    '/workspace': {
+      title: '项目工作台使用指南',
+      content: '<p>在<strong>项目工作台</strong>中统一管理遥感监测项目：</p><ul><li>新建托管项目自动创建 <code>raw / calibrated / aligned / analysis</code> 标准目录结构；</li><li>支持直接挂载已有本地目录建立数据集索引，无需重复拷贝大体积影像；</li><li>沿着「地块建档 → 设备采集 → 定标配准 → 光谱与时序分析」闭环推进任务。</li></ul>'
+    },
+    '/fields': {
+      title: '地块档案管理指南',
+      content: '<p>管理试验田/农田空间矢量边界与农艺档案：</p><ul><li>支持高德卫星底图手绘多边形、导入 GeoJSON / Shapefile（支持 WGS84→GCJ02 坐标纠偏）；</li><li>地块自动关联多期遥感分析指标，一键跳转查看该地块的跨期长势时序曲线。</li></ul>'
+    },
+    '/acquisition': {
+      title: '设备与影像采集指南',
+      content: '<p>集成相机连接配置、传感器实时遥测（GPS/DLS/IMU）、实时预览拍照与 SD 卡文件同步：</p><ul><li>在「相机文件与同步」中可将航拍文件一键归档至当前项目的原始数据集目录。</li></ul>'
+    },
+    '/pipeline': {
+      title: '数据中心与预处理流水线指南',
+      content: '<p>集中管理原始影像集与定标/配准成果集：</p><ul><li>支持一键式「原始影像 → 辐射定标 → 波段配准」全自动流水线，也支持分步精细定标与配准矩阵管理；</li><li>处理完成后可一键将成果集送入「影像与时序分析」模块。</li></ul>'
+    },
     '/connect': {
       title: t('statusBar.help.connect.title'),
       content: t('statusBar.help.connect.content')
@@ -339,20 +355,17 @@ onUnmounted(() => {
 
 <style scoped>
 .status-bar {
-  position: fixed;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 32px;
-  background: #2c2c2c;
-  color: #ffffff;
+  height: var(--statusbar-height, 32px);
+  flex-shrink: 0;
+  background: #ffffff;
+  border-top: 1px solid var(--agy-border, #e4ebe7);
+  color: var(--agy-text-secondary, #4a5d53);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 20px;
-  z-index: 999;
-  font-size: 14px;
-  box-shadow: 0 -1px 4px rgba(0, 0, 0, 0.3);
+  padding: 0 18px;
+  z-index: 120;
+  font-size: 12px;
 }
 
 .status-left,
@@ -366,44 +379,45 @@ onUnmounted(() => {
 .status-item {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .status-label {
-  color: #a0a0a0;
-  font-size: 13px;
+  color: var(--agy-text-muted, #7b8e84);
+  font-size: 12px;
 }
 
 .status-value {
-  color: #e0e0e0;
-  font-size: 14px;
+  color: var(--agy-text-secondary, #4a5d53);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .status-icon {
-  font-size: 14px;
-  color: #a0a0a0;
+  font-size: 12.5px;
+  color: var(--agy-text-muted, #7b8e84);
 }
 
 .status-icon.activated {
-  color: #52c41a;
+  color: #2d6a4f;
 }
 
 .status-icon.trial {
-  color: #faad14;
+  color: #d97706;
 }
 
 .status-icon.revoked {
-  color: #ff4d4f;
+  color: #dc2626;
 }
 
 .status-icon.not-activated {
-  color: #ff4d4f;
+  color: #dc2626;
 }
 
 .status-divider {
-  margin: 0 10px;
-  height: 18px;
-  border-color: #3a3a3a;
+  margin: 0 8px;
+  height: 13px;
+  border-color: var(--agy-border, #e4ebe7);
 }
 
 .memory-indicator {
@@ -429,15 +443,17 @@ onUnmounted(() => {
 }
 
 .status-btn {
-  height: 32px;
+  height: 26px;
   padding: 0 8px;
-  color: #a0a0a0;
-  transition: all 0.2s;
+  border-radius: 6px;
+  color: var(--agy-text-secondary, #4a5d53);
+  font-size: 12px;
+  transition: all 0.16s ease;
 }
 
 .status-btn:hover {
-  color: #e0e0e0;
-  background: rgba(255, 255, 255, 0.1);
+  color: var(--agy-primary, #2d6a4f);
+  background: var(--agy-primary-light, #e9f5ee);
 }
 
 .message-item {

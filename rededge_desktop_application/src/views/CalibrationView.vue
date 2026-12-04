@@ -413,7 +413,7 @@ function startBatchPolling(jobId) {
           if (status.status === 'completed') {
             message.success(t('calibration.batch.completed'))
           } else if (status.status === 'failed') {
-            message.error(t('calibration.batch.failed'))
+            message.error(status.error_message || t('calibration.batch.failed'))
           }
         }
       }

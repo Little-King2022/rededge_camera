@@ -3,52 +3,66 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 const routes = [
   {
     path: '/',
-    redirect: '/connect'
+    redirect: '/workspace'
   },
   {
-    path: '/connect',
-    name: 'Connect',
-    component: () => import('../views/ConnectView.vue')
+    path: '/workspace',
+    name: 'Workspace',
+    component: () => import('../views/WorkspaceView.vue')
   },
   {
-    path: '/preview',
-    name: 'Preview',
-    component: () => import('../views/PreviewView.vue')
+    path: '/fields',
+    name: 'Fields',
+    component: () => import('../views/FieldsView.vue')
   },
   {
-    path: '/capture',
-    name: 'Capture',
-    component: () => import('../views/CaptureView.vue')
+    path: '/acquisition',
+    name: 'Acquisition',
+    component: () => import('../views/AcquisitionView.vue')
   },
   {
-    path: '/status',
-    name: 'Status',
-    component: () => import('../views/StatusView.vue')
+    path: '/pipeline',
+    name: 'Pipeline',
+    component: () => import('../views/PipelineView.vue')
   },
   {
-    path: '/files',
-    name: 'Files',
-    component: () => import('../views/FilesView.vue')
-  },
-  {
-    path: '/calibration',
-    name: 'Calibration',
-    component: () => import('../views/CalibrationView.vue')
-  },
-  {
-    path: '/alignment',
-    name: 'Alignment',
-    component: () => import('../views/AlignmentView.vue')
+    path: '/analysis',
+    name: 'Analysis',
+    component: () => import('../views/AnalysisView.vue')
   },
   {
     path: '/settings',
     name: 'Settings',
     component: () => import('../views/SettingsView.vue')
   },
+  // Legacy route redirects to unified workflow hubs
   {
-    path: '/analysis',
-    name: 'Analysis',
-    component: () => import('../views/AnalysisView.vue')
+    path: '/connect',
+    redirect: { path: '/acquisition', query: { tab: 'connect' } }
+  },
+  {
+    path: '/status',
+    redirect: { path: '/acquisition', query: { tab: 'telemetry' } }
+  },
+  {
+    path: '/preview',
+    redirect: { path: '/acquisition', query: { tab: 'live' } }
+  },
+  {
+    path: '/capture',
+    redirect: { path: '/acquisition', query: { tab: 'live' } }
+  },
+  {
+    path: '/files',
+    redirect: { path: '/acquisition', query: { tab: 'files' } }
+  },
+  {
+    path: '/calibration',
+    redirect: { path: '/pipeline', query: { tab: 'calibration' } }
+  },
+  {
+    path: '/alignment',
+    redirect: { path: '/pipeline', query: { tab: 'alignment' } }
   }
 ]
 

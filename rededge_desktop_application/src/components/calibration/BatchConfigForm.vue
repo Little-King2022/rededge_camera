@@ -177,13 +177,25 @@ async function selectPanelImages() {
 function handleStart() {
   const selectedCalibration = props.calibrationRecords.find(r => r.id === config.value.calibrationId)
 
+  let panelReflectances
+  if (selectedCalibration?.band_reflectances && typeof selectedCalibration.band_reflectances === 'object') {
+    panelReflectances = Object.keys(selectedCalibration.band_reflectances)
+      .sort((a, b) => Number(a) - Number(b))
+      .map(k => selectedCalibration.band_reflectances[k])
+  }
+
+  const panelIrradiance = Array.isArray(selectedCalibration?.panel_irradiance) &&
+    selectedCalibration.panel_irradiance.length >= 5
+    ? selectedCalibration.panel_irradiance
+    : undefined
+
   emit('start', {
     inputDirectory: config.value.inputDirectory,
     outputDirectory: config.value.outputDirectory,
     calibrationId: config.value.calibrationId,
     panelImagePaths: config.value.panelImagePaths.length > 0 ? config.value.panelImagePaths : undefined,
-    panelReflectances: selectedCalibration?.band_reflectances ?
-      Object.values(selectedCalibration.band_reflectances) : undefined,
+    panelReflectances,
+    panelIrradiance,
     options: config.value.options
   })
 }

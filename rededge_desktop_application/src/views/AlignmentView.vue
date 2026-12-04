@@ -213,7 +213,70 @@ async function handleSelectImages() {
 
   const filePaths = result.filePaths.sort()
 
-  // Require exactly five single-band TIF files.
+  // 支持单个 5 波段堆栈 TIF 文件（例如辐射定标后输出的反射率 GeoTIFF）
+  if (filePaths.length === 1) {
+    const bandCheck = await alignmentStore.checkTifBands(filePaths[0])
+
+    if (bandCheck.success && bandCheck.band_count === 5) {
+      const isCalibrated = Boolean(bandCheck.is_calibrated) ||
+        filePaths[0].toLowerCase().includes('reflectance') ||
+        filePaths[0].toLowerCase().includes('calibrated')
+
+      if (!isCalibrated) {
+        Modal.confirm({
+          title: t('alignment.warning.title'),
+          content: t('alignment.warning.useRawImages'),
+          okText: t('common.confirm'),
+          cancelText: t('common.cancel'),
+          onOk: () => {
+            proceedWithImages(filePaths)
+          }
+        })
+      } else {
+        await proceedWithImages(filePaths)
+      }
+      return
+    }
+
+    if (bandCheck.success && bandCheck.band_count !== 5) {
+      message.warning(`${t('alignment.needFiveBands')} (${t('alignment.currentBands')}: ${bandCheck.band_count})`)
+      return
+    }
+
+    message.warning(t('alignment.needFiveBands'))
+    return
+  }
+
+  // 多选文件时，若选中了多个 5 波段堆栈 TIF（如在定标输出目录全选），取第一张用于计算配准矩阵
+  if (filePaths.length > 1) {
+    const firstCheck = await alignmentStore.checkTifBands(filePaths[0])
+    if (firstCheck.success && firstCheck.band_count === 5) {
+      const firstFile = filePaths[0]
+      const fileName = firstFile.split(/[\\/]/).pop()
+      message.info(t('alignment.usingFirstMultiband', { name: fileName }))
+
+      const isCalibrated = Boolean(firstCheck.is_calibrated) ||
+        firstFile.toLowerCase().includes('reflectance') ||
+        firstFile.toLowerCase().includes('calibrated')
+
+      if (!isCalibrated) {
+        Modal.confirm({
+          title: t('alignment.warning.title'),
+          content: t('alignment.warning.useRawImages'),
+          okText: t('common.confirm'),
+          cancelText: t('common.cancel'),
+          onOk: () => {
+            proceedWithImages([firstFile])
+          }
+        })
+      } else {
+        await proceedWithImages([firstFile])
+      }
+      return
+    }
+  }
+
+  // 否则要求选择同一拍摄组的 5 个单波段 TIF 文件
   if (filePaths.length !== 5) {
     message.warning(t('alignment.needFiveBands'))
     return
@@ -247,12 +310,22 @@ async function proceedWithImages(filePaths) {
   const infoResult = await alignmentStore.getCameraInfo(selectedImagePaths.value)
   if (!infoResult.success) {
     message.error(infoResult.error || t('alignment.getCameraInfoFailed'))
+    return
+  }
+
+  // 近景定标板照片因基线视差大，生成的配准矩阵不适用于高空航拍影像
+  if (infoResult.is_panel_image) {
+    Modal.warning({
+      title: t('alignment.warning.panelImageTitle'),
+      content: t('alignment.warning.panelImageContent'),
+      okText: t('common.confirm')
+    })
   }
 }
 
 async function handleCompute(options) {
-  // Require exactly 5 single-band inputs.
-  if (selectedImagePaths.value.length !== 5) {
+  // 允许 1 个 5 波段堆栈文件或 5 个单波段文件
+  if (selectedImagePaths.value.length !== 1 && selectedImagePaths.value.length !== 5) {
     message.warning(t('alignment.needFiveBands'))
     return
   }
@@ -335,7 +408,7 @@ function startBatchPolling(jobId) {
         if (status.status === 'completed') {
           message.success(t('alignment.batchCompleted'))
         } else if (status.status === 'failed') {
-          message.error(t('alignment.batchFailed'))
+          message.error(status.error_message || t('alignment.batchFailed'))
         }
       }
     }

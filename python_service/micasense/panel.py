@@ -42,10 +42,13 @@ class Panel(object):
             raise IOError("Must provide an image")
 
         self.image = img
-        bias = img.radiance().min()
-        scale = (img.radiance().max() - bias)
-        self.gray8b = np.zeros(img.radiance().shape, dtype='uint8')
-        cv2.convertScaleAbs(img.undistorted(img.radiance()), self.gray8b, 256.0 / scale, -1.0 * scale * bias)
+        rad = img.radiance()
+        bias = float(rad.min())
+        scale = float(rad.max() - bias)
+        if scale <= 0:
+            scale = 1.0
+        self.gray8b = np.zeros(rad.shape, dtype='uint8')
+        cv2.convertScaleAbs(img.undistorted(rad), self.gray8b, 256.0 / scale, -1.0 * scale * bias)
 
         if self.image.auto_calibration_image and not ignore_autocalibration:
             self.__panel_type = "auto"  # panels the camera found we call auto
@@ -210,6 +213,8 @@ class Panel(object):
                 bounds.append(panel_bounds.astype(np.int32))
                 costs.append(std / mean)
 
+        if not costs:
+            raise ValueError("Panel region is outside image bounds")
         idx = costs.index(min(costs))
         self.__panel_bounds = bounds[idx]
         return self.__panel_bounds

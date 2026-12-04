@@ -29,6 +29,23 @@
 
             <!-- 1-General Settings -->
             <div v-show="activeSection === 'general'">
+              <!-- Project Workspace Root -->
+              <a-card size="small" title="项目托管空间默认设置" class="settings-section mb-3">
+                <a-form-item label="默认项目工作空间根目录">
+                  <a-input-group compact>
+                    <a-input
+                      v-model:value="settings.workspace_root_directory"
+                      style="width: calc(100% - 92px)"
+                      placeholder="留空则默认使用系统文档目录下的 RedEdgeProjects"
+                    />
+                    <a-button style="width: 92px" @click="handleSelectWorkspaceDir">浏览...</a-button>
+                  </a-input-group>
+                  <template #extra>
+                    新建监测项目时，系统将在该目录下自动生成项目专属 raw / calibrated / aligned / analysis 四级归档结构。
+                  </template>
+                </a-form-item>
+              </a-card>
+
               <!-- Download Settings -->
               <a-card size="small" :title="t('settings.general.downloadTitle')" class="settings-section">
                 <a-form-item :label="t('settings.general.downloadDir')">
@@ -344,6 +361,7 @@ const updateInfo = ref({
 })
 
 const settings = ref({
+  workspace_root_directory: '',
   download_directory: '',
   download_max_concurrent: 1,
   preview_refresh_rate: 0.5,
@@ -381,6 +399,13 @@ onMounted(async () => {
   await licenseStore.loadLicenseInfo()
 })
 
+async function handleSelectWorkspaceDir() {
+  const res = await window.electronAPI?.project?.selectWorkspaceRoot?.()
+  if (res?.success && res.directory) {
+    settings.value.workspace_root_directory = res.directory
+  }
+}
+
 async function loadSettings() {
   try {
     const allSettings = await window.electronAPI.settings.getAll()
@@ -388,6 +413,7 @@ async function loadSettings() {
     const targetLanguage = allSettings.language || defaultLocale
 
     settings.value = {
+      workspace_root_directory: allSettings.workspace_root_directory || '',
       download_directory: allSettings.download_directory || '',
       download_max_concurrent: parseInt(allSettings.download_max_concurrent || '1', 10),
       preview_refresh_rate: parseFloat(allSettings.preview_refresh_rate || '0.5'),
@@ -417,6 +443,7 @@ async function handleSave() {
       return
     }
     // Save each setting
+    await window.electronAPI.settings.set('workspace_root_directory', settings.value.workspace_root_directory)
     await window.electronAPI.settings.set('download_directory', settings.value.download_directory)
     await window.electronAPI.settings.set('download_max_concurrent', String(settings.value.download_max_concurrent))
     await window.electronAPI.settings.set('preview_refresh_rate', String(settings.value.preview_refresh_rate))

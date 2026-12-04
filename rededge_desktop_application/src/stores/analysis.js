@@ -1,10 +1,12 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
+import { useProjectStore } from './project'
 
 export const useAnalysisStore = defineStore('analysis', () => {
   // State
   const jobs = ref([])
   const presets = ref({})
+  const agriModels = ref({})
   const isLoading = ref(false)
   const error = ref(null)
 
@@ -38,10 +40,10 @@ export const useAnalysisStore = defineStore('analysis', () => {
   // Actions
 
   // Field actions
-  async function loadFields() {
+  async function loadFields(projectId = null) {
     try {
       fieldsLoading.value = true
-      const result = await window.electronAPI.field.getAll()
+      const result = await window.electronAPI.field.getAll(projectId)
       if (result.success) {
         fields.value = result.fields || []
       }
@@ -115,6 +117,9 @@ export const useAnalysisStore = defineStore('analysis', () => {
       const result = await window.electronAPI.analysis.getPresets()
       if (result?.success) {
         presets.value = result.presets || {}
+        if (result.agri_models) {
+          agriModels.value = result.agri_models
+        }
       }
     } catch (e) {
       console.error('[AnalysisStore] Failed to load presets:', e)
@@ -148,6 +153,7 @@ export const useAnalysisStore = defineStore('analysis', () => {
     if (result?.success) {
       const idx = jobs.value.findIndex(j => j.job_id === jobId)
       if (idx !== -1) {
+        const prevStatus = jobs.value[idx].status
         const updated = { ...jobs.value[idx] }
         if (result.status) updated.status = result.status
         if (result.progress !== undefined) updated.progress = result.progress
@@ -155,6 +161,11 @@ export const useAnalysisStore = defineStore('analysis', () => {
         if (result.result) updated.result = result.result
         if (result.error_message) updated.error_message = result.error_message
         jobs.value[idx] = updated
+
+        if (prevStatus !== 'completed' && result.status === 'completed' && result.saved_timeseries_count > 0) {
+          const projectStore = useProjectStore()
+          projectStore.loadTimeSeries().catch(() => {})
+        }
       }
     }
     return result
@@ -212,6 +223,7 @@ export const useAnalysisStore = defineStore('analysis', () => {
   return {
     jobs,
     presets,
+    agriModels,
     isLoading,
     error,
     fields,

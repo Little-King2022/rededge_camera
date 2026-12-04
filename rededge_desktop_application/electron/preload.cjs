@@ -46,7 +46,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Download APIs
   download: {
-    addToQueue: (files) => ipcRenderer.invoke('download:addToQueue', files),
+    addToQueue: (files, options) => ipcRenderer.invoke('download:addToQueue', options ? { files, options } : files),
     getAll: () => ipcRenderer.invoke('download:getAll'),
     pause: (downloadId) => ipcRenderer.invoke('download:pause', downloadId),
     resume: (downloadId) => ipcRenderer.invoke('download:resume', downloadId),
@@ -127,6 +127,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   alignment: {
     // 选择5波段图像
     selectImages: () => ipcRenderer.invoke('alignment:selectImages'),
+    // 检查单个TIF文件波段数
+    checkTifBands: (filePath) => ipcRenderer.invoke('alignment:checkTifBands', filePath),
     // 获取相机信息
     getCameraInfo: (imagePaths) => ipcRenderer.invoke('alignment:getCameraInfo', imagePaths),
     // 计算配准矩阵
@@ -181,16 +183,51 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Field Management APIs
   field: {
-    getAll: () => ipcRenderer.invoke('field:getAll'),
+    getAll: (projectId = null) => ipcRenderer.invoke('field:getAll', projectId),
     create: (field) => ipcRenderer.invoke('field:create', field),
     update: (id, updates) => ipcRenderer.invoke('field:update', { id, updates }),
     delete: (id) => ipcRenderer.invoke('field:delete', id),
     importGeoFile: () => ipcRenderer.invoke('field:importGeoFile')
   },
 
+  // Project Management APIs
+  project: {
+    getDefaultWorkspaceRoot: () => ipcRenderer.invoke('project:getDefaultWorkspaceRoot'),
+    selectWorkspaceRoot: () => ipcRenderer.invoke('project:selectWorkspaceRoot'),
+    getAll: () => ipcRenderer.invoke('project:getAll'),
+    getActive: () => ipcRenderer.invoke('project:getActive'),
+    setActive: (id) => ipcRenderer.invoke('project:setActive', id),
+    create: (payload) => ipcRenderer.invoke('project:create', payload),
+    update: (id, updates) => ipcRenderer.invoke('project:update', { id, updates }),
+    delete: (id) => ipcRenderer.invoke('project:delete', id),
+    ensureDirs: (id) => ipcRenderer.invoke('project:ensureDirs', id)
+  },
+
+  // Dataset Management APIs
+  dataset: {
+    selectDirectory: (title) => ipcRenderer.invoke('dataset:selectDirectory', title),
+    selectFile: (title) => ipcRenderer.invoke('dataset:selectFile', title),
+    scanPath: (targetPath) => ipcRenderer.invoke('dataset:scanPath', targetPath),
+    getAll: (filters) => ipcRenderer.invoke('dataset:getAll', filters),
+    create: (payload) => ipcRenderer.invoke('dataset:create', payload),
+    rescan: (id) => ipcRenderer.invoke('dataset:rescan', id),
+    update: (id, updates) => ipcRenderer.invoke('dataset:update', { id, updates }),
+    delete: (id) => ipcRenderer.invoke('dataset:delete', id)
+  },
+
+  // Field Time-Series APIs
+  timeseries: {
+    getAll: (filters) => ipcRenderer.invoke('timeseries:getAll', filters),
+    create: (record) => ipcRenderer.invoke('timeseries:create', record),
+    update: (id, updates) => ipcRenderer.invoke('timeseries:update', { id, updates }),
+    delete: (id) => ipcRenderer.invoke('timeseries:delete', id),
+    exportCsv: (payload) => ipcRenderer.invoke('timeseries:exportCsv', payload)
+  },
+
   // Analysis APIs
   analysis: {
     selectTifFile: () => ipcRenderer.invoke('analysis:selectTifFile'),
+    selectTifFiles: () => ipcRenderer.invoke('analysis:selectTifFiles'),
     selectOutputDirectory: () => ipcRenderer.invoke('analysis:selectOutputDirectory'),
     getPresets: () => ipcRenderer.invoke('analysis:getPresets'),
     submitJob: (params) => ipcRenderer.invoke('analysis:submitJob', params),

@@ -31,11 +31,31 @@
         </a-input-group>
       </a-form-item>
 
+      <!-- Alignment Mode -->
+      <a-form-item :label="t('alignment.mode.label')">
+        <a-radio-group v-model:value="config.options.alignmentMode">
+          <a-radio-button value="per_image">{{ t('alignment.mode.perImage') }}</a-radio-button>
+          <a-radio-button value="fixed">{{ t('alignment.mode.fixed') }}</a-radio-button>
+        </a-radio-group>
+        <div class="form-hint">
+          {{ config.options.alignmentMode === 'per_image' ? t('alignment.mode.perImageHint') : t('alignment.mode.fixedHint') }}
+        </div>
+      </a-form-item>
+
+      <!-- Per-image Method -->
+      <a-form-item v-if="config.options.alignmentMode === 'per_image'" :label="t('alignment.generate.method')">
+        <a-radio-group v-model:value="config.options.alignmentMethod">
+          <a-radio-button value="sift">SIFT</a-radio-button>
+          <a-radio-button value="opencv">OpenCV (ECC)</a-radio-button>
+        </a-radio-group>
+      </a-form-item>
+
       <!-- Warp Matrix Selection -->
-      <a-form-item :label="t('alignment.batch.warpMatrix')">
+      <a-form-item :label="config.options.alignmentMode === 'per_image' ? t('alignment.mode.fallbackWarpMatrix') : t('alignment.batch.warpMatrix')">
         <a-select
           v-model:value="config.warpMatrixId"
           :placeholder="t('alignment.batch.selectWarpMatrix')"
+          :allow-clear="config.options.alignmentMode === 'per_image'"
           style="width: 100%"
         >
           <a-select-option
@@ -109,6 +129,8 @@ const config = ref({
   outputDirectory: '',
   warpMatrixId: null,
   options: {
+    alignmentMode: 'per_image',
+    alignmentMethod: 'sift',
     sortByWavelength: true,
     generateRgbPreview: true,
     generateNdvi: false
@@ -116,9 +138,8 @@ const config = ref({
 })
 
 const canStart = computed(() => {
-  return config.value.inputDirectory &&
-         config.value.outputDirectory &&
-         config.value.warpMatrixId
+  const hasMatrix = config.value.options.alignmentMode === 'per_image' || Boolean(config.value.warpMatrixId)
+  return Boolean(config.value.inputDirectory && config.value.outputDirectory && hasMatrix)
 })
 
 async function selectInputDirectory() {
@@ -144,3 +165,11 @@ function handleStart() {
   })
 }
 </script>
+
+<style scoped>
+.form-hint {
+  color: #888;
+  font-size: 12px;
+  margin-top: 4px;
+}
+</style>

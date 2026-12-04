@@ -66,7 +66,7 @@ class AlignmentService:
         计算多波段图像的配准变换矩阵
 
         Args:
-            image_paths: 5个TIF文件路径列表
+            image_paths: 5个单波段TIF文件路径列表，或1个5波段堆栈TIF文件路径列表
             method: 配准方法 ('opencv' 或 'sift')
             reference_band: 参考波段索引（0-4）
             max_iterations: 最大迭代次数（仅opencv方法）
@@ -75,12 +75,12 @@ class AlignmentService:
         Returns:
             dict: 包含配准矩阵和元信息
         """
-        AlignmentService.check_micasense()
+        from services.capture_service import CaptureService
 
         start_time = time.time()
 
-        if len(image_paths) != 5:
-            raise ValueError('Expected 5 single-band TIF files for alignment')
+        if len(image_paths) not in (1, 5):
+            raise ValueError('Expected 1 five-band TIF file or 5 single-band TIF files for alignment')
 
         if progress_callback:
             progress_callback(5, '正在验证输入...')
@@ -93,8 +93,13 @@ class AlignmentService:
         if progress_callback:
             progress_callback(15, '正在加载图像...')
 
-        # 加载图像
-        capture = Capture.from_filelist(image_paths)
+        # 加载图像（支持 5 个单波段文件或 1 个 5 波段堆栈文件）
+        capture = CaptureService.load_capture(image_paths)
+        if len(image_paths) == 5:
+            AlignmentService.check_micasense()
+
+        if reference_band < 0 or reference_band >= len(capture.images):
+            raise ValueError(f'Invalid reference_band: {reference_band}')
 
         # Alignment v2 defaults: keep iterations and pyramid levels low for speed and stability.
         if max_iterations is None:
@@ -142,6 +147,29 @@ class AlignmentService:
             'cropped_dimensions': cropped_dimensions,
             'elapsed_time': elapsed_time
         }
+
+    @staticmethod
+    def compute_warp_matrices_for_capture(capture, method='sift', reference_band=1,
+                                          max_iterations=10, pyramid_levels=0):
+        """
+        对已加载的单个 Capture / MultiBandImage 直接计算专属配准变换矩阵（用于逐张自适应配准）。
+        """
+        if reference_band < 0 or reference_band >= len(capture.images):
+            raise ValueError(f'Invalid reference_band: {reference_band}')
+
+        if max_iterations is None:
+            max_iterations = 10
+        if pyramid_levels is None:
+            pyramid_levels = 0
+
+        if method == AlignmentService.METHOD_SIFT:
+            warp_matrices, _ = AlignmentService._align_sift(capture, reference_band)
+        else:
+            warp_matrices, _ = AlignmentService._align_opencv(
+                capture, reference_band, max_iterations, pyramid_levels
+            )
+
+        return [np.array(m, dtype=np.float32) for m in warp_matrices]
 
     @staticmethod
     def _align_opencv(capture, reference_band, max_iterations, pyramid_levels):
@@ -194,7 +222,10 @@ class AlignmentService:
             reference_band=reference_band
         )
 
-        return [int(value) for value in cropped_dimensions]
+        dims = [int(value) for value in cropped_dimensions]
+        if dims[2] <= 0 or dims[3] <= 0:
+            raise ValueError(f'Invalid cropped dimensions computed from warp matrices: {dims}')
+        return dims
 
     @staticmethod
     def apply_alignment(capture, warp_matrices, cropped_dimensions=None,
@@ -307,6 +338,18 @@ class AlignmentService:
         return [np.array(m, dtype=np.float32) for m in matrices]
 
     @staticmethod
+    def _save_image_unicode(output_path, image_bgr):
+        """支持 Windows 中文/非 ASCII 路径的 OpenCV 图像保存"""
+        parent = os.path.dirname(output_path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        ext = os.path.splitext(output_path)[1] or '.jpg'
+        ok, encoded = cv2.imencode(ext, image_bgr)
+        if not ok:
+            raise IOError(f'Failed to encode image for path: {output_path}')
+        encoded.tofile(output_path)
+
+    @staticmethod
     def generate_rgb_preview(aligned_stack, output_path, bands=(2, 1, 0)):
         """
         生成RGB预览图
@@ -326,12 +369,17 @@ class AlignmentService:
             aligned_stack[:, :, bands[2]]
         ], axis=-1)
 
-        # 归一化到0-255
+        # 归一化到0-255（避免全黑或过曝；对非 [0,1] 范围的辐射亮度数据也能正常显示）
+        rgb = np.nan_to_num(rgb, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+        if rgb.max() > 1.5:
+            p99 = float(np.percentile(rgb, 99.0))
+            if p99 > 0:
+                rgb = rgb / p99
         rgb = np.clip(rgb, 0, 1)
         rgb = (rgb * 255).astype(np.uint8)
 
-        # 保存
-        cv2.imwrite(output_path, cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+        # 保存（兼容中文路径）
+        AlignmentService._save_image_unicode(output_path, cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
 
         logger.info(f'Saved RGB preview: {output_path}')
         return output_path
@@ -356,7 +404,7 @@ class AlignmentService:
 
         # 避免除零
         denominator = nir + red
-        ndvi = np.where(denominator > 0, (nir - red) / denominator, 0)
+        ndvi = np.where(np.abs(denominator) > 1e-10, (nir - red) / np.where(np.abs(denominator) > 1e-10, denominator, 1.0), 0.0)
 
         return np.clip(ndvi, -1, 1)
 
@@ -375,13 +423,16 @@ class AlignmentService:
         """
         if colormap:
             # 归一化到0-255
-            ndvi_norm = ((ndvi + 1) / 2 * 255).astype(np.uint8)
+            ndvi_norm = ((np.nan_to_num(ndvi, nan=0.0) + 1) / 2 * 255).astype(np.uint8)
             # 应用伪彩色
             ndvi_color = cv2.applyColorMap(ndvi_norm, cv2.COLORMAP_JET)
-            cv2.imwrite(output_path, ndvi_color)
+            AlignmentService._save_image_unicode(output_path, ndvi_color)
         else:
             # 保存为浮点TIFF
             import tifffile
+            parent = os.path.dirname(output_path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
             tifffile.imwrite(output_path, ndvi.astype(np.float32))
 
         logger.info(f'Saved NDVI: {output_path}')

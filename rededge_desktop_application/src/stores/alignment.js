@@ -120,6 +120,18 @@ export const useAlignmentStore = defineStore('alignment', () => {
   }
 
   /**
+   * Check band count and metadata of a single TIF file
+   */
+  async function checkTifBands(filePath) {
+    try {
+      return await window.electronAPI.alignment.checkTifBands(filePath)
+    } catch (e) {
+      console.error('[AlignmentStore] Failed to check TIF bands:', e)
+      return { success: false, error: e.message }
+    }
+  }
+
+  /**
    * Get camera info from images
    */
   async function getCameraInfo(imagePaths) {
@@ -422,6 +434,7 @@ export const useAlignmentStore = defineStore('alignment', () => {
     loadWarpMatrices,
     loadJobHistory,
     selectImages,
+    checkTifBands,
     getCameraInfo,
     computeWarpMatrices,
     loadWarpMatrixJobs,

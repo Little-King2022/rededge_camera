@@ -59,7 +59,7 @@
 </template>
 
 <script setup>
-import { ref, shallowRef, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, shallowRef, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { message } from 'ant-design-vue'
 import {
@@ -70,8 +70,17 @@ import {
 import AMapLoader from '@amap/amap-jsapi-loader'
 import { useAnalysisStore } from '../../stores/analysis'
 
+const props = defineProps({
+  fieldsOverride: {
+    type: Array,
+    default: null
+  }
+})
+
 const { t } = useI18n()
 const store = useAnalysisStore()
+
+const displayFields = computed(() => props.fieldsOverride ?? store.fields)
 
 const mapContainer = ref(null)
 const AMapRef = shallowRef(null)
@@ -132,7 +141,7 @@ onBeforeUnmount(() => {
   if (mapInstance.value) mapInstance.value.destroy()
 })
 
-watch(() => store.fields, () => {
+watch(displayFields, () => {
   renderAllFields()
 }, { deep: true })
 
@@ -144,14 +153,14 @@ function renderAllFields() {
   fieldOverlays.forEach(overlay => map.remove(overlay))
   fieldOverlays.clear()
 
-  for (const field of store.fields) {
+  for (const field of displayFields.value) {
     if (!field.coordinates || field.coordinates.length < 3) continue
     const path = field.coordinates.map(c => new AMap.LngLat(c[0], c[1]))
     const polygon = new AMap.Polygon({
       path,
-      fillColor: '#52c41a',
-      fillOpacity: 0.2,
-      strokeColor: '#52c41a',
+      fillColor: '#2d6a4f',
+      fillOpacity: 0.25,
+      strokeColor: '#2d6a4f',
       strokeWeight: 2,
       extData: { fieldId: field.id }
     })
@@ -160,7 +169,7 @@ function renderAllFields() {
     polygon.on('click', () => selectField(field))
   }
 
-  if (store.fields.length > 0) {
+  if (displayFields.value.length > 0) {
     map.setFitView([...fieldOverlays.values()])
   }
 }

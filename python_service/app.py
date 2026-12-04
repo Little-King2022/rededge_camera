@@ -27,10 +27,16 @@ logging.getLogger('matplotlib').setLevel(logging.WARNING)
 logging.getLogger('matplotlib.font_manager').setLevel(logging.WARNING)
 logging.getLogger('PIL').setLevel(logging.WARNING)
 
-# 添加micasense库到路径
-IMAGEPROCESSING_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'imageprocessing')
-if IMAGEPROCESSING_PATH not in sys.path:
-    sys.path.insert(0, IMAGEPROCESSING_PATH)
+# 优先使用 python_service 内置的 micasense 库，仅在不存在时回退到上级 imageprocessing 目录
+SERVICE_DIR = os.path.dirname(os.path.abspath(__file__))
+if SERVICE_DIR not in sys.path:
+    sys.path.insert(0, SERVICE_DIR)
+
+LOCAL_MICASENSE_PATH = os.path.join(SERVICE_DIR, 'micasense')
+IMAGEPROCESSING_PATH = os.path.join(os.path.dirname(SERVICE_DIR), 'imageprocessing')
+if not os.path.isdir(LOCAL_MICASENSE_PATH) and os.path.isdir(IMAGEPROCESSING_PATH):
+    if IMAGEPROCESSING_PATH not in sys.path:
+        sys.path.append(IMAGEPROCESSING_PATH)
 
 # 配置日志
 logging.basicConfig(

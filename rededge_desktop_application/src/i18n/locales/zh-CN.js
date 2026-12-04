@@ -752,12 +752,22 @@
     workflow: {
       title: '影像配准流程',
       step1: '1. 先进行辐射定标，将原始影像转换为反射率影像',
-      step2: '2. 使用定标后的反射率影像进行配准',
-      note: '注意：配准应基于辐射定标后的反射率影像，而不是原始影像，以获得更好的特征匹配与精度。'
+      step2: '2. 使用定标后的反射率影像进行配准（生成共享矩阵时请选择正常航高航拍图，不要用近景定标板照片）',
+      note: '注意：由于多光谱相机各镜头存在基线视差，近景定标板与高空航拍的波段偏移相差数十像素。批量/单张配准推荐使用「逐张自适应配准」模式，或用高空航拍图生成共享矩阵。'
     },
     warning: {
       title: '输入影像警告',
-      useRawImages: '所选影像似乎不是辐射定标后的影像。为获得最佳效果，请使用定标步骤输出的反射率影像。是否继续？'
+      useRawImages: '所选影像似乎不是辐射定标后的影像。为获得最佳效果，请使用定标步骤输出的反射率影像。是否继续？',
+      panelImageTitle: '检测到近景定标板照片',
+      panelImageContent: '当前所选影像为近距离拍摄的定标板照片，镜头基线视差与高空航拍影像相差较大，用它生成的配准矩阵套用到航拍图上会导致波段错位。建议改选高空航拍图（如 IMG_0020）生成共享矩阵，或在配准时直接使用「逐张自适应配准」模式。'
+    },
+    mode: {
+      label: '配准模式',
+      perImage: '逐张自适应配准（推荐）',
+      fixed: '使用固定配准矩阵',
+      perImageHint: '为每张影像独立计算最优波段变换，自动消除不同航高/近景视差差异（支持可选备用矩阵兜底）。',
+      fixedHint: '直接复用一套预先计算的共享矩阵，适合同一航高大批量航拍（请确保矩阵由高空航拍图而非近景定标板生成）。',
+      fallbackWarpMatrix: '备用配准矩阵（可选）'
     },
     tabs: {
       generate: '生成配准矩阵',
@@ -792,6 +802,7 @@
       selectImages: '输入图像',
       selectImagesPlaceholder: '选择 5 波段图像...',
       filesSelected: '个文件已选择',
+      fiveBandFile: '5波段影像',
       warpMatrix: '配准矩阵',
       selectWarpMatrix: '选择配准矩阵',
       active: '当前',
@@ -879,6 +890,7 @@
     selectFailed: '选择文件失败',
     needFiveBands: '请选择 5 波段图像',
     currentBands: '当前波段数',
+    usingFirstMultiband: '检测到多个 5 波段影像，已选择 {name}',
     getCameraInfoFailed: '获取相机信息失败',
     computeSuccess: '配准矩阵计算成功',
     computeFailed: '配准矩阵计算失败',
@@ -938,7 +950,45 @@
       },
       alignment: {
         title: '影像配准',
-        content: '<p>影像配准页面用于多波段影像配准。</p><ul><li>生成配准矩阵</li><li>单张影像配准</li><li>批量影像配准</li><li>管理配准矩阵和任务记录</li></ul><p>配准应基于辐射定标后的反射率影像进行，以获得更好的效果。</p><p><strong>波段配准流程：</strong></p><ol><li>进入”影像配准” -> “生成配准矩阵”。</li><li>选择辐射定标后输出的 5 波段反射率 TIF（例如 output 目录下的同一组）。</li><li>对齐方法建议：RedEdge-M/MX 选 “opencv( ECC )”；RedEdge-P/Altum-PT 可选 “sift”。</li><li>参考波段建议选 Red/RedEdge（默认即可）。</li><li>点击“计算配准矩阵”，等待完成。</li><li>在“配准记录”中将该矩阵设为“激活”。</li><li>进入“批量配准”，选择输入目录（定标后的输出目录）与输出目录。</li><li>选择已激活的配准矩阵，点击开始。</li></ol>'
+        content: '<p>影像配准页面用于将多光谱相机 5 个独立波段对齐到同一像素坐标系，支持<b>逐张自适应配准</b>、<b>固定矩阵共享配准</b>以及配准记录管理。</p>' +
+          '<h4>一、波段配准原理</h4>' +
+          '<p>RedEdge 多光谱相机的 5 个波段（Blue 475nm、Green 560nm、Red 668nm、RedEdge 717nm、NIR 842nm）由 <b>5 颗物理位置分离的镜头</b>分别成像，镜头间存在固定的装配夹角误差和物理基线间距（约 2–4 cm），因此同一时刻拍摄的 5 个波段存在像素偏移。若不配准直接合成 RGB 或计算 NDVI 等光谱指数，会出现明显重影与边缘错位。</p>' +
+          '<ul>' +
+            '<li><b>基线视差规律</b>：偏移量与拍摄距离成反比（<code>视差 ∝ 焦距 × 镜头间距 / 拍摄距离</code>）。地面近景（约 1 m 拍定标板）视差可达 <b>30–80 像素</b>；高空航拍（航高 ≥ 30–50 m）基线视差趋近于 0，主要剩余固定的镜头装配角差。</li>' +
+            '<li><b>配准变换流程</b>：先完成辐射定标与镜头去畸变，再以参考波段（默认 Green）为基准，通过 <b>SIFT</b> 或 <b>OpenCV ECC</b> 求解其余波段到参考波段的 3×3 单应性矩阵（Homography），经重采样对齐并自动裁去黑边，输出逐像素重合的 5 波段 GeoTIFF。</li>' +
+          '</ul>' +
+          '<h4>二、配准模式与适用条件</h4>' +
+          '<table style="width:100%;border-collapse:collapse;font-size:13px;margin:6px 0 10px;">' +
+            '<tr style="background:#fafafa;"><th style="text-align:left;padding:5px 8px;border-bottom:1px solid #eee;width:24%;">模式</th><th style="text-align:left;padding:5px 8px;border-bottom:1px solid #eee;width:38%;">适用条件</th><th style="text-align:left;padding:5px 8px;border-bottom:1px solid #eee;">特点与建议</th></tr>' +
+            '<tr><td style="padding:5px 8px;border-bottom:1px solid #f0f0f0;"><b>逐张自适应配准</b><br/>（推荐）</td><td style="padding:5px 8px;border-bottom:1px solid #f0f0f0;">低空飞行、航高变化大、地形起伏明显，或目录中同时混有近景定标板与高空航拍图。</td><td style="padding:5px 8px;border-bottom:1px solid #f0f0f0;">无需预先生成矩阵，每张图独立求解最优变换（SIFT 约 0.5–1 秒/张），可同时选配「备用矩阵」在弱纹理影像上兜底。</td></tr>' +
+            '<tr><td style="padding:5px 8px;"><b>使用固定配准矩阵</b></td><td style="padding:5px 8px;">同一架次、恒定高空航高（≥ 30–50 m）、大批量常规航拍任务。</td><td style="padding:5px 8px;">复用一套共享矩阵，处理速度极快；<b>必须使用高空航拍图</b>生成矩阵，<b>严禁使用近景定标板照片</b>，否则套用到航拍图会反向拉偏 30–50 像素。</td></tr>' +
+          '</table>' +
+          '<p><b>算法选择建议：</b></p>' +
+          '<ul>' +
+            '<li><b>SIFT（特征点匹配）</b>：对定标后的 5 波段反射率影像速度快、大位移鲁棒性强，适合「逐张自适应配准」及 RedEdge-P / Altum-PT。</li>' +
+            '<li><b>OpenCV（ECC）</b>：基于梯度相关系数迭代优化，适合纹理较弱且带初始装配参数的原始 5 单波段影像（RedEdge-M/MX、Altum）。</li>' +
+          '</ul>' +
+          '<h4>三、标准操作步骤</h4>' +
+          '<p><b>前置准备</b>：先在「辐射定标」完成定标处理，输出 5 波段反射率 TIF（本模块同时兼容<b>单个 5 波段堆栈 TIF</b> 与 <b>5 个单波段 TIF 文件</b>）。</p>' +
+          '<p><b>方式 A：逐张自适应配准（推荐，无需提前算矩阵）</b></p>' +
+          '<ol>' +
+            '<li>进入「影像配准」→「单张配准」或「批量配准」。</li>' +
+            '<li>选择输入影像（单张选 1 个 5 波段 TIF 或 5 个单波段 TIF；批量直接选定标输出目录）及输出路径。</li>' +
+            '<li>配准模式保持默认的「逐张自适应配准（推荐）」，方法选 <code>SIFT</code>（可选填备用矩阵）。</li>' +
+            '<li>保持勾选「按波长排序」（输出 <code>Blue → Green → Red → RedEdge → NIR</code>，可直接用于光谱计算器），按需勾选 RGB 预览 / NDVI，点击开始即可。</li>' +
+          '</ol>' +
+          '<p><b>方式 B：固定矩阵批量配准（适合同航高大批量）</b></p>' +
+          '<ol>' +
+            '<li>进入「生成配准矩阵」，选择 <b>1 张高空正常航拍的 5 波段影像</b>（纹理丰富，勿选近景定标板如 <code>IMG_0001</code>）。</li>' +
+            '<li>选择配准方法（定标 5 波段图推荐 <code>SIFT</code>，原始单波段组可选 <code>OpenCV ECC</code>）与参考波段（默认 Green 即可），点击「计算配准矩阵」。</li>' +
+            '<li>在「记录」页将新生成的矩阵设为「激活」。</li>' +
+            '<li>进入「批量配准」，切换为「使用固定配准矩阵」，选择输入/输出目录与已激活矩阵，点击开始。</li>' +
+          '</ol>' +
+          '<h4>四、注意事项</h4>' +
+          '<ul>' +
+            '<li>若批量配准的输入与输出为同一目录，系统会自动将结果保存为 <code>*_aligned.tif</code> 防止覆盖原图，并在再次批量扫描时自动跳过已配准产物。</li>' +
+            '<li>配准完成后会自动裁剪各波段无重叠的黑边区域，因此输出图像分辨率会略小于原始 <code>1280×960</code>。</li>' +
+          '</ul>'
       },
       analysis: {
         title: '影像分析',

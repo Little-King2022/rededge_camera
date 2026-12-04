@@ -2,7 +2,7 @@ import { ipcMain, app, dialog, shell, BrowserWindow, net } from 'electron'
 import fs from 'fs/promises'
 import path from 'path'
 import os from 'os'
-import { fileURLToPath, pathToFileURL } from 'url'
+import { fileURLToPath } from 'url'
 import database from '../services/database.js'
 import CameraApiClient from '../services/camera-api.js'
 import licenseService from '../services/license.js'
@@ -10,6 +10,7 @@ import downloadService from '../services/download.js'
 import deleteService from '../services/delete.js'
 import pythonService from '../services/python-service.js'
 import { getAdminClient } from '../services/admin-client.js'
+import { scanLocalDataset } from '../services/dataset-scanner.js'
 
 /**
  * Register all IPC handlers
@@ -351,13 +352,15 @@ export function registerIPCHandlers() {
 
   // ========== Download Handlers ==========
 
-  ipcMain.handle('download:addToQueue', async (event, files) => {
+  ipcMain.handle('download:addToQueue', async (event, payload) => {
     const profile = database.getActiveProfile()
     if (!profile) {
       throw new Error('No active profile')
     }
 
-    return await downloadService.addToQueue(profile.id, files)
+    const files = Array.isArray(payload) ? payload : (payload?.files || [])
+    const options = Array.isArray(payload) ? {} : (payload?.options || {})
+    return await downloadService.addToQueue(profile.id, files, options)
   })
 
   ipcMain.handle('download:getAll', async () => {
@@ -692,6 +695,10 @@ export function registerIPCHandlers() {
     return await pythonService.getCameraInfo(imagePaths)
   })
 
+  ipcMain.handle('alignment:checkTifBands', async (event, filePath) => {
+    return await pythonService.checkTifBands(filePath)
+  })
+
   ipcMain.handle('alignment:computeWarpMatrices', async (event, { imagePaths, options }) => {
     // 生成保存路径
     const warpMatricesDir = path.join(app.getPath('userData'), 'warp_matrices')
@@ -817,41 +824,55 @@ export function registerIPCHandlers() {
   })
 
   ipcMain.handle('alignment:alignSingle', async (event, { imagePaths, warpMatrixId, outputPath, options }) => {
-    const record = database.getWarpMatricesRecord(warpMatrixId)
-    if (!record) {
+    const mergedOptions = { ...(options || {}) }
+    const alignmentMode = mergedOptions.alignmentMode || mergedOptions.alignment_mode || 'fixed'
+    const record = warpMatrixId ? database.getWarpMatricesRecord(warpMatrixId) : null
+
+    if (alignmentMode !== 'per_image' && !record) {
       return { success: false, error: 'Warp matrix record not found' }
     }
 
-    const mergedOptions = { ...(options || {}) }
     if (mergedOptions.reference_band == null) {
-      mergedOptions.reference_band = record.reference_band
+      mergedOptions.reference_band = record?.reference_band ?? 1
     }
 
-    return await pythonService.alignSingle(imagePaths, record.warp_matrices_path, outputPath, mergedOptions)
+    return await pythonService.alignSingle(
+      imagePaths,
+      record?.warp_matrices_path || null,
+      outputPath,
+      mergedOptions
+    )
   })
 
   ipcMain.handle('alignment:alignBatch', async (event, { inputDirectory, outputDirectory, warpMatrixId, options }) => {
-    const record = database.getWarpMatricesRecord(warpMatrixId)
-    if (!record) {
+    const mergedOptions = { ...(options || {}) }
+    const alignmentMode = mergedOptions.alignmentMode || mergedOptions.alignment_mode || 'fixed'
+    const record = warpMatrixId ? database.getWarpMatricesRecord(warpMatrixId) : null
+
+    if (alignmentMode !== 'per_image' && !record) {
       return { success: false, error: 'Warp matrix record not found' }
     }
 
-    const mergedOptions = { ...(options || {}) }
     if (mergedOptions.reference_band == null) {
-      mergedOptions.reference_band = record.reference_band
+      mergedOptions.reference_band = record?.reference_band ?? 1
     }
 
-    const result = await pythonService.alignBatch(inputDirectory, outputDirectory, record.warp_matrices_path, mergedOptions)
+    const result = await pythonService.alignBatch(
+      inputDirectory,
+      outputDirectory,
+      record?.warp_matrices_path || null,
+      mergedOptions
+    )
 
     if (result.success) {
       // 创建任务记录
       const jobId = database.createAlignmentJob({
         job_type: 'batch',
-        warp_matrix_id: warpMatrixId,
+        warp_matrix_id: warpMatrixId || null,
         input_path: inputDirectory,
         output_directory: outputDirectory,
         total_captures: result.total_captures,
-        options
+        options: mergedOptions
       })
 
       result.local_job_id = jobId
@@ -933,6 +954,7 @@ export function registerIPCHandlers() {
       {
         panelImagePaths: config.panelImagePaths,
         panelReflectances: config.panelReflectances,
+        panelIrradiance: config.panelIrradiance,
         warpMatricesPath: config.warpMatricesPath,
         processingOptions: config.options
       }
@@ -982,6 +1004,20 @@ export function registerIPCHandlers() {
     return { success: true, filePath: result.filePaths[0] }
   })
 
+  ipcMain.handle('analysis:selectTifFiles', async () => {
+    const result = await dialog.showOpenDialog({
+      title: '批量选择多光谱TIF影像',
+      filters: [{ name: 'TIF Images', extensions: ['tif', 'tiff'] }],
+      properties: ['openFile', 'multiSelections']
+    })
+
+    if (result.canceled || result.filePaths.length === 0) {
+      return { success: false, canceled: true }
+    }
+
+    return { success: true, filePaths: result.filePaths }
+  })
+
   ipcMain.handle('analysis:selectOutputDirectory', async () => {
     const result = await dialog.showOpenDialog({
       title: '选择输出目录',
@@ -1000,12 +1036,26 @@ export function registerIPCHandlers() {
   })
 
   ipcMain.handle('analysis:submitJob', async (event, params) => {
+    // Ensure outputDir exists on disk
+    if (params.outputDir) {
+      await fs.mkdir(params.outputDir, { recursive: true }).catch(() => {})
+    }
+
     const result = await pythonService.submitAnalysisJob(params)
 
     if (result.success && result.job_id) {
       const localId = database.createAnalysisJob({
         job_id: result.job_id,
-        tif_path: params.tifPath,
+        project_id: params.projectId ?? null,
+        dataset_id: params.datasetId ?? null,
+        field_id: params.targetFieldId ?? null,
+        field_match_mode: params.fieldMatchMode || 'auto',
+        observation_date: params.observationDate || null,
+        growth_stage: params.growthStage || '',
+        analysis_mode: params.analysisMode || 'spectral',
+        tif_path: params.tifPath || (params.tifPaths?.[0] || params.inputDirectory || ''),
+        tif_paths: params.tifPaths || [],
+        input_directory: params.inputDirectory || null,
         index_type: params.indexType,
         index_name: params.indexName || params.indexType.toUpperCase(),
         custom_formula: params.customFormula || null,
@@ -1023,7 +1073,7 @@ export function registerIPCHandlers() {
       const result = await pythonService.getAnalysisJobStatus(jobId)
 
       if (result?.success) {
-        database.updateAnalysisJobByJobId(jobId, {
+        const storedJob = database.updateAnalysisJobByJobId(jobId, {
           status: result.status,
           progress: result.progress,
           message: result.message,
@@ -1033,6 +1083,39 @@ export function registerIPCHandlers() {
             ? new Date(result.completed_at * 1000).toISOString()
             : null
         })
+
+        // Automatically persist field-associated results into field_timeseries_records
+        if (result.status === 'completed' && result.result?.field_results?.length > 0) {
+          const savedRecords = []
+          for (const fr of result.result.field_results) {
+            if (!fr.field_id) continue
+            const rec = database.createTimeSeriesRecord({
+              projectId: storedJob?.project_id ?? null,
+              fieldId: fr.field_id,
+              datasetId: storedJob?.dataset_id ?? null,
+              analysisJobId: jobId,
+              observationDate:
+                storedJob?.observation_date ||
+                fr.acquisition_date ||
+                result.result.acquisition_date ||
+                new Date().toISOString().slice(0, 10),
+              growthStage: storedJob?.growth_stage || '',
+              metricType: result.result.analysis_mode || storedJob?.analysis_mode || 'spectral',
+              indexType: result.result.index_type || storedJob?.index_type || 'ndvi',
+              indexName: result.result.index_name || storedJob?.index_name || 'NDVI',
+              unit: result.result.unit || '',
+              matchMethod: fr.match_method || storedJob?.field_match_mode || 'auto',
+              sampleCount: fr.capture_count || fr.sample_count || 1,
+              stats: fr.stats || result.result.stats || {},
+              histogram: fr.histogram || result.result.histogram || null,
+              previewPngPath: fr.png_path || result.result.png_path || null,
+              resultTifPath: fr.tif_path || result.result.tif_path || null,
+              notes: ''
+            })
+            savedRecords.push(rec)
+          }
+          result.saved_timeseries_count = savedRecords.length
+        }
       }
 
       return result
@@ -1108,8 +1191,8 @@ export function registerIPCHandlers() {
 
   // ========== Field Management Handlers ==========
 
-  ipcMain.handle('field:getAll', async () => {
-    return { success: true, fields: database.getAllFields() }
+  ipcMain.handle('field:getAll', async (event, projectId = null) => {
+    return { success: true, fields: database.getAllFields(projectId) }
   })
 
   ipcMain.handle('field:create', async (event, field) => {
@@ -1349,6 +1432,406 @@ export function registerIPCHandlers() {
     const license = database.getLicenseState()
     return {
       offline_mode: license.offline_mode || false
+    }
+  })
+
+  // ========== Project Management Handlers ==========
+
+  const getDefaultWorkspaceRoot = () => {
+    const custom = database.getSetting('workspace_root_directory')
+    if (custom && String(custom).trim()) return String(custom).trim()
+    return path.join(app.getPath('documents'), 'RedEdgeProjects')
+  }
+
+  const sanitizeFolderName = (str, fallback = 'project') => {
+    const cleaned = String(str || '')
+      .trim()
+      .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_')
+      .replace(/\s+/g, '_')
+      .slice(0, 60)
+    return cleaned || fallback
+  }
+
+  const buildProjectDirs = (workspaceDir) => ({
+    workspaceDir,
+    rawDir: path.join(workspaceDir, 'raw'),
+    calibratedDir: path.join(workspaceDir, 'calibrated'),
+    alignedDir: path.join(workspaceDir, 'aligned'),
+    analysisDir: path.join(workspaceDir, 'analysis')
+  })
+
+  const ensureProjectDirsOnDisk = async (workspaceDir) => {
+    const dirs = buildProjectDirs(workspaceDir)
+    await Promise.all([
+      fs.mkdir(dirs.workspaceDir, { recursive: true }),
+      fs.mkdir(dirs.rawDir, { recursive: true }),
+      fs.mkdir(dirs.calibratedDir, { recursive: true }),
+      fs.mkdir(dirs.alignedDir, { recursive: true }),
+      fs.mkdir(dirs.analysisDir, { recursive: true })
+    ])
+    return dirs
+  }
+
+  ipcMain.handle('project:getDefaultWorkspaceRoot', async () => {
+    return { success: true, directory: getDefaultWorkspaceRoot() }
+  })
+
+  ipcMain.handle('project:selectWorkspaceRoot', async () => {
+    const result = await dialog.showOpenDialog({
+      title: '选择项目工作空间根目录',
+      properties: ['openDirectory', 'createDirectory']
+    })
+    if (result.canceled || result.filePaths.length === 0) {
+      return { success: false, canceled: true }
+    }
+    return { success: true, directory: result.filePaths[0] }
+  })
+
+  ipcMain.handle('project:getAll', async () => {
+    return {
+      success: true,
+      projects: database.getAllProjects(),
+      activeProjectId: database.getActiveProject()?.id ?? null
+    }
+  })
+
+  ipcMain.handle('project:getActive', async () => {
+    const active = database.getActiveProject()
+    return {
+      success: true,
+      project: active,
+      dirs: active?.workspaceDir ? buildProjectDirs(active.workspaceDir) : null
+    }
+  })
+
+  ipcMain.handle('project:setActive', async (event, id) => {
+    database.setActiveProjectId(id)
+    const active = database.getActiveProject()
+    if (active?.workspaceDir) {
+      await ensureProjectDirsOnDisk(active.workspaceDir).catch(() => {})
+    }
+    return {
+      success: true,
+      project: active,
+      dirs: active?.workspaceDir ? buildProjectDirs(active.workspaceDir) : null
+    }
+  })
+
+  ipcMain.handle('project:create', async (event, payload = {}) => {
+    try {
+      const rootDir = payload.parentDir || getDefaultWorkspaceRoot()
+      const code = sanitizeFolderName(payload.code || payload.name, `PRJ_${Date.now().toString().slice(-6)}`)
+      const workspaceDir = payload.workspaceDir || path.join(rootDir, code)
+      const dirs = await ensureProjectDirsOnDisk(workspaceDir)
+
+      const created = database.createProject({
+        ...payload,
+        code,
+        workspaceDir
+      })
+
+      if (payload.setActive !== false) {
+        database.setActiveProjectId(created.id)
+      }
+
+      return { success: true, project: created, dirs }
+    } catch (error) {
+      return { success: false, error: error.message }
+    }
+  })
+
+  ipcMain.handle('project:update', async (event, { id, updates }) => {
+    try {
+      const updated = database.updateProject(id, updates)
+      if (!updated) return { success: false, error: 'Project not found' }
+      if (updated.workspaceDir) {
+        await ensureProjectDirsOnDisk(updated.workspaceDir).catch(() => {})
+      }
+      return {
+        success: true,
+        project: updated,
+        dirs: updated.workspaceDir ? buildProjectDirs(updated.workspaceDir) : null
+      }
+    } catch (error) {
+      return { success: false, error: error.message }
+    }
+  })
+
+  ipcMain.handle('project:delete', async (event, id) => {
+    try {
+      database.deleteProject(id)
+      return {
+        success: true,
+        activeProject: database.getActiveProject()
+      }
+    } catch (error) {
+      return { success: false, error: error.message }
+    }
+  })
+
+  ipcMain.handle('project:ensureDirs', async (event, id) => {
+    try {
+      const project = id ? database.getProject(id) : database.getActiveProject()
+      if (!project || !project.workspaceDir) {
+        return { success: false, error: 'Project workspace directory not configured' }
+      }
+      const dirs = await ensureProjectDirsOnDisk(project.workspaceDir)
+      return { success: true, dirs }
+    } catch (error) {
+      return { success: false, error: error.message }
+    }
+  })
+
+  // ========== Dataset Management Handlers ==========
+
+  ipcMain.handle('dataset:selectDirectory', async (event, title = '选择影像数据目录') => {
+    const result = await dialog.showOpenDialog({
+      title,
+      properties: ['openDirectory', 'createDirectory']
+    })
+    if (result.canceled || result.filePaths.length === 0) {
+      return { success: false, canceled: true }
+    }
+    return { success: true, directory: result.filePaths[0] }
+  })
+
+  ipcMain.handle('dataset:selectFile', async (event, title = '选择正射/多光谱TIF文件') => {
+    const result = await dialog.showOpenDialog({
+      title,
+      filters: [{ name: 'GeoTIFF / TIFF', extensions: ['tif', 'tiff'] }],
+      properties: ['openFile']
+    })
+    if (result.canceled || result.filePaths.length === 0) {
+      return { success: false, canceled: true }
+    }
+    return { success: true, filePath: result.filePaths[0] }
+  })
+
+  ipcMain.handle('dataset:scanPath', async (event, targetPath) => {
+    try {
+      const scan = await scanLocalDataset(targetPath)
+      return { success: true, scan }
+    } catch (error) {
+      return { success: false, error: error.message }
+    }
+  })
+
+  ipcMain.handle('dataset:getAll', async (event, filters = {}) => {
+    return { success: true, datasets: database.getAllDatasets(filters) }
+  })
+
+  ipcMain.handle('dataset:create', async (event, payload = {}) => {
+    try {
+      let directoryPath = payload.directoryPath || ''
+      let targetPath = payload.targetPath || directoryPath
+
+      // If managed storage requested without explicit directoryPath, allocate inside project workspace
+      if (payload.storageMode === 'managed' && !directoryPath && payload.projectId) {
+        const project = database.getProject(payload.projectId)
+        if (project?.workspaceDir) {
+          const typeFolderMap = {
+            raw: 'raw',
+            calibrated: 'calibrated',
+            aligned: 'aligned',
+            orthomosaic: 'aligned'
+          }
+          const sub = typeFolderMap[payload.type] || 'raw'
+          const batchFolder = sanitizeFolderName(
+            payload.folderName || payload.name || `${payload.type || 'data'}_${Date.now().toString().slice(-6)}`
+          )
+          directoryPath = path.join(project.workspaceDir, sub, batchFolder)
+          targetPath = directoryPath
+          await fs.mkdir(directoryPath, { recursive: true })
+        }
+      }
+
+      let scan = null
+      if (targetPath) {
+        try {
+          scan = await scanLocalDataset(targetPath)
+        } catch {
+          // Directory might be newly created & empty before download/processing finishes
+        }
+      }
+
+      const dataset = database.createDataset({
+        projectId: payload.projectId ?? database.getActiveProject()?.id ?? null,
+        fieldId: payload.fieldId ?? null,
+        name: payload.name || path.basename(targetPath || directoryPath || '新数据集'),
+        type: payload.type || scan?.suggestedType || 'raw',
+        storageMode: payload.storageMode || 'external',
+        directoryPath: scan?.directoryPath || directoryPath,
+        targetPath: targetPath || directoryPath,
+        acquisitionDate: payload.acquisitionDate || scan?.acquisitionDate || new Date().toISOString().slice(0, 10),
+        growthStage: payload.growthStage || '',
+        captureCount: scan?.captureCount ?? payload.captureCount ?? 0,
+        rawCaptureCount: scan?.rawCaptureCount ?? 0,
+        stackedTifCount: scan?.stackedTifCount ?? 0,
+        totalTifFiles: scan?.totalTifFiles ?? 0,
+        totalBytes: scan?.totalBytes ?? 0,
+        hasGeoReference: scan?.hasGeoReference ?? false,
+        hasGpsExif: scan?.hasGpsExif ?? false,
+        gpsBounds: scan?.gpsBounds ?? null,
+        sampleItems: scan?.items ?? [],
+        sourceDatasetId: payload.sourceDatasetId ?? null,
+        calibrationId: payload.calibrationId ?? null,
+        warpMatrixId: payload.warpMatrixId ?? null,
+        notes: payload.notes || ''
+      })
+
+      return { success: true, dataset }
+    } catch (error) {
+      return { success: false, error: error.message }
+    }
+  })
+
+  ipcMain.handle('dataset:rescan', async (event, id) => {
+    try {
+      const ds = database.getDataset(id)
+      if (!ds) return { success: false, error: 'Dataset not found' }
+      const target = ds.targetPath || ds.directoryPath
+      const scan = await scanLocalDataset(target)
+      const updated = database.updateDataset(id, {
+        captureCount: scan.captureCount,
+        rawCaptureCount: scan.rawCaptureCount,
+        stackedTifCount: scan.stackedTifCount,
+        totalTifFiles: scan.totalTifFiles,
+        totalBytes: scan.totalBytes,
+        hasGeoReference: scan.hasGeoReference,
+        hasGpsExif: scan.hasGpsExif,
+        gpsBounds: scan.gpsBounds,
+        sampleItems: scan.items,
+        acquisitionDate: ds.acquisitionDate || scan.acquisitionDate
+      })
+      return { success: true, dataset: updated, scan }
+    } catch (error) {
+      return { success: false, error: error.message }
+    }
+  })
+
+  ipcMain.handle('dataset:update', async (event, { id, updates }) => {
+    try {
+      const updated = database.updateDataset(id, updates)
+      if (!updated) return { success: false, error: 'Dataset not found' }
+      return { success: true, dataset: updated }
+    } catch (error) {
+      return { success: false, error: error.message }
+    }
+  })
+
+  ipcMain.handle('dataset:delete', async (event, id) => {
+    try {
+      database.deleteDataset(id)
+      return { success: true }
+    } catch (error) {
+      return { success: false, error: error.message }
+    }
+  })
+
+  // ========== Field Time-Series Management Handlers ==========
+
+  ipcMain.handle('timeseries:getAll', async (event, filters = {}) => {
+    return {
+      success: true,
+      records: database.getAllTimeSeriesRecords(filters)
+    }
+  })
+
+  ipcMain.handle('timeseries:create', async (event, record) => {
+    try {
+      const created = database.createTimeSeriesRecord(record)
+      return { success: true, record: created }
+    } catch (error) {
+      return { success: false, error: error.message }
+    }
+  })
+
+  ipcMain.handle('timeseries:update', async (event, { id, updates }) => {
+    try {
+      const updated = database.updateTimeSeriesRecord(id, updates)
+      if (!updated) return { success: false, error: 'Record not found' }
+      return { success: true, record: updated }
+    } catch (error) {
+      return { success: false, error: error.message }
+    }
+  })
+
+  ipcMain.handle('timeseries:delete', async (event, id) => {
+    try {
+      database.deleteTimeSeriesRecord(id)
+      return { success: true }
+    } catch (error) {
+      return { success: false, error: error.message }
+    }
+  })
+
+  ipcMain.handle('timeseries:exportCsv', async (event, { rows, defaultFilename = 'field_timeseries_report.csv' }) => {
+    try {
+      const mainWindow = BrowserWindow.getAllWindows()[0]
+      const saveRes = await dialog.showSaveDialog(mainWindow, {
+        title: '导出地块时序分析数据 (CSV)',
+        defaultPath: defaultFilename,
+        filters: [{ name: 'CSV 表格文件', extensions: ['csv'] }]
+      })
+      if (saveRes.canceled || !saveRes.filePath) {
+        return { success: false, canceled: true }
+      }
+
+      const headers = [
+        '观测日期',
+        '地块编号',
+        '地块名称',
+        '作物类型',
+        '生育期',
+        '指标类型',
+        '均值(Mean)',
+        '标准差(Std)',
+        '中位数(Median)',
+        '最小值(Min)',
+        '最大值(Max)',
+        '变异系数(CV)',
+        '植被覆盖占比(%)',
+        '关联方式',
+        '样本景数',
+        '备注'
+      ]
+
+      const escapeCsv = (val) => {
+        if (val === null || val === undefined) return ''
+        const s = String(val)
+        if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+          return `"${s.replace(/"/g, '""')}"`
+        }
+        return s
+      }
+
+      const lines = [headers.join(',')]
+      for (const r of rows || []) {
+        lines.push([
+          r.observationDate,
+          r.fieldNumber,
+          r.fieldName,
+          r.cropType,
+          r.growthStage,
+          r.indexName,
+          r.mean,
+          r.std,
+          r.median,
+          r.min,
+          r.max,
+          r.cv,
+          r.vegetationRatio,
+          r.matchMethod,
+          r.sampleCount,
+          r.notes
+        ].map(escapeCsv).join(','))
+      }
+
+      // Prepend UTF-8 BOM for Microsoft Excel compatibility
+      await fs.writeFile(saveRes.filePath, '\uFEFF' + lines.join('\r\n'), 'utf-8')
+      return { success: true, filePath: saveRes.filePath }
+    } catch (error) {
+      return { success: false, error: error.message }
     }
   })
 

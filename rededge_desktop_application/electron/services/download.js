@@ -118,8 +118,8 @@ class DownloadService {
   /**
    * Add file(s)/folder(s) to download queue
    */
-  async addToQueue(cameraProfileId, items) {
-    const downloadDir = database.getSetting('download_directory') || this.getDefaultDownloadDir()
+  async addToQueue(cameraProfileId, items, options = {}) {
+    const downloadDir = options?.targetDirectory || database.getSetting('download_directory') || this.getDefaultDownloadDir()
     this.ensureDownloadDir(downloadDir)
 
     const downloadIds = []

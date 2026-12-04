@@ -751,12 +751,22 @@ export default {
     workflow: {
       title: 'Image Alignment Workflow',
       step1: '1. First perform radiometric calibration to convert raw images to reflectance',
-      step2: '2. Then use the calibrated reflectance images for alignment',
-      note: 'Note: Alignment should be performed on radiometrically calibrated (reflectance) images, not raw images. This ensures better feature matching and more accurate results.'
+      step2: '2. Align calibrated reflectance images (use an aerial flight image—not a ground panel capture—when generating a shared warp matrix)',
+      note: 'Note: Because the 5 lenses have physical baseline offsets, close-range panel photos have 30–50 px parallax difference compared to aerial photos. Use "Per-Image Adaptive" mode for mixed altitudes, or generate a shared matrix from an aerial capture.'
     },
     warning: {
       title: 'Input Image Warning',
-      useRawImages: 'The selected images do not appear to be radiometrically calibrated. For best results, please use reflectance images from the calibration step. Do you want to continue anyway?'
+      useRawImages: 'The selected images do not appear to be radiometrically calibrated. For best results, please use reflectance images from the calibration step. Do you want to continue anyway?',
+      panelImageTitle: 'Calibration Panel Image Detected',
+      panelImageContent: 'This image is a close-range calibration panel capture whose lens parallax differs significantly from aerial flight images. Applying its warp matrix to aerial photos will misalign the bands. Use an aerial capture (e.g. IMG_0020) for shared matrices, or use Per-Image Adaptive alignment.'
+    },
+    mode: {
+      label: 'Alignment Mode',
+      perImage: 'Per-Image Adaptive (Recommended)',
+      fixed: 'Fixed Warp Matrix',
+      perImageHint: 'Computes an optimal warp matrix per image to handle varying altitudes and near/far parallax (optional fallback matrix).',
+      fixedHint: 'Reuses one shared warp matrix for speed; best for constant-altitude flights (do not use a ground panel matrix for aerial photos).',
+      fallbackWarpMatrix: 'Fallback Warp Matrix (Optional)'
     },
     tabs: {
       generate: 'Generate Warp Matrices',
@@ -791,6 +801,7 @@ export default {
       selectImages: 'Input Images',
       selectImagesPlaceholder: 'Select 5 band images...',
       filesSelected: 'files selected',
+      fiveBandFile: '5-band image',
       warpMatrix: 'Warp Matrix',
       selectWarpMatrix: 'Select a warp matrix',
       active: 'Active',
@@ -878,6 +889,7 @@ export default {
     selectFailed: 'Failed to select files',
     needFiveBands: 'Please select 5 band images',
     currentBands: 'Current bands',
+    usingFirstMultiband: 'Multiple 5-band images selected; using {name}',
     getCameraInfoFailed: 'Failed to get camera information',
     computeSuccess: 'Warp matrices computed successfully',
     computeFailed: 'Failed to compute warp matrices',
@@ -936,7 +948,45 @@ export default {
       },
       alignment: {
         title: 'Image Alignment',
-        content: '<p>Image alignment page is used for multi-band image alignment.</p><ul><li>Generate warp matrices</li><li>Single image alignment</li><li>Batch image alignment</li><li>Manage warp matrices and job records</li></ul><p>Alignment should be performed on radiometrically calibrated reflectance images for better results.</p><p><strong>Band alignment workflow:</strong></p><ol><li>Go to “Image Alignment” -> “Generate Warp Matrices”.</li><li>Select the 5-band reflectance TIFs generated after radiometric calibration (same capture set).</li><li>Method suggestion: RedEdge-M/MX use “opencv (ECC)”; RedEdge-P/Altum-PT can use “sift”.</li><li>Reference band: Red/RedEdge is recommended (default is OK).</li><li>Click “Compute Warp Matrices” and wait for completion.</li><li>In “Records”, set the new warp matrix as “Active”.</li><li>Go to “Batch Alignment”, choose input/output folders.</li><li>Select the active warp matrix and start.</li></ol>'
+        content: '<p>The Image Alignment page aligns the 5 separate spectral bands into a single pixel-registered coordinate frame, supporting <b>Per-Image Adaptive Alignment</b>, <b>Fixed Shared Warp Matrix</b>, and matrix/job management.</p>' +
+          '<h4>1. Alignment Principle</h4>' +
+          '<p>RedEdge cameras capture the 5 bands (Blue 475nm, Green 560nm, Red 668nm, RedEdge 717nm, NIR 842nm) through <b>5 physically separated lenses</b> (~2–4 cm apart) with slight mounting angle differences. Without band registration, RGB composites and spectral indices (NDVI, NDRE, etc.) exhibit ghosting and misaligned edges.</p>' +
+          '<ul>' +
+            '<li><b>Baseline Parallax Effect</b>: Pixel shift scales inversely with subject distance (<code>parallax ∝ focal_length × baseline / distance</code>). Close-range captures (~1 m ground calibration panel) exhibit <b>30–80 px</b> parallax, whereas aerial captures (altitude ≥ 30–50 m) have near-zero baseline parallax and mainly fixed rig angle offsets.</li>' +
+            '<li><b>Registration Pipeline</b>: Images are radiometrically calibrated and lens-undistorted first; then 3×3 Homography matrices are estimated from each band to the reference band (default Green) via <b>SIFT</b> or <b>OpenCV ECC</b>, followed by inverse perspective warping and valid-overlap cropping to output a pixel-aligned 5-band GeoTIFF.</li>' +
+          '</ul>' +
+          '<h4>2. Alignment Modes & Applicability</h4>' +
+          '<table style="width:100%;border-collapse:collapse;font-size:13px;margin:6px 0 10px;">' +
+            '<tr style="background:#fafafa;"><th style="text-align:left;padding:5px 8px;border-bottom:1px solid #eee;width:26%;">Mode</th><th style="text-align:left;padding:5px 8px;border-bottom:1px solid #eee;width:37%;">Best For</th><th style="text-align:left;padding:5px 8px;border-bottom:1px solid #eee;">Notes</th></tr>' +
+            '<tr><td style="padding:5px 8px;border-bottom:1px solid #f0f0f0;"><b>Per-Image Adaptive</b><br/>(Recommended)</td><td style="padding:5px 8px;border-bottom:1px solid #f0f0f0;">Low-altitude flights, varying altitudes, steep terrain, or folders mixing close-range panel and aerial photos.</td><td style="padding:5px 8px;border-bottom:1px solid #f0f0f0;">Computes an optimal warp per image automatically (~0.5–1s/image with SIFT); supports an optional fallback matrix for low-texture scenes.</td></tr>' +
+            '<tr><td style="padding:5px 8px;"><b>Fixed Warp Matrix</b></td><td style="padding:5px 8px;">Large batches captured at a constant high altitude (≥ 30–50 m) in a single flight.</td><td style="padding:5px 8px;">Fastest throughput by reusing one shared matrix. <b>Always compute the shared matrix from an aerial capture</b>—never from a close-range panel image, which will misalign aerial imagery by 30–50 px.</td></tr>' +
+          '</table>' +
+          '<p><b>Algorithm Guidance:</b></p>' +
+          '<ul>' +
+            '<li><b>SIFT (Feature-based)</b>: Fast and robust to large offsets on calibrated 5-band reflectance GeoTIFFs; recommended for Per-Image Adaptive mode and RedEdge-P / Altum-PT.</li>' +
+            '<li><b>OpenCV (ECC)</b>: Gradient correlation optimization; useful for low-texture raw 5-file captures with EXIF rig metadata (RedEdge-M/MX, Altum).</li>' +
+          '</ul>' +
+          '<h4>3. Step-by-Step Workflow</h4>' +
+          '<p><b>Prerequisite</b>: Run Radiometric Calibration first to obtain 5-band reflectance GeoTIFFs (both <b>single 5-band stacked TIFs</b> and <b>5 single-band TIF files</b> are supported).</p>' +
+          '<p><b>Option A: Per-Image Adaptive Alignment (Recommended)</b></p>' +
+          '<ol>' +
+            '<li>Open “Image Alignment” → “Single Alignment” or “Batch Alignment”.</li>' +
+            '<li>Select input image(s) or the calibrated output folder, plus an output path/folder.</li>' +
+            '<li>Keep “Per-Image Adaptive (Recommended)” selected with <code>SIFT</code> (optionally choose a fallback matrix).</li>' +
+            '<li>Keep “Sort bands by wavelength” checked (outputs <code>Blue → Green → Red → RedEdge → NIR</code>, ready for Spectral Calculator), optionally enable RGB preview / NDVI, and start.</li>' +
+          '</ol>' +
+          '<p><b>Option B: Fixed Shared Matrix (Constant-Altitude Batches)</b></p>' +
+          '<ol>' +
+            '<li>Open “Generate Warp Matrices” and select <b>one high-altitude aerial 5-band capture</b> with rich ground texture (do not use a ground panel photo like <code>IMG_0001</code>).</li>' +
+            '<li>Select the alignment method and reference band (default Green), then click “Compute Warp Matrices”.</li>' +
+            '<li>Activate the new warp matrix in the “Records” tab.</li>' +
+            '<li>In “Batch Alignment”, switch to “Fixed Warp Matrix”, select input/output folders and the active matrix, and start.</li>' +
+          '</ol>' +
+          '<h4>4. Notes</h4>' +
+          '<ul>' +
+            '<li>If input and output folders are identical in Batch Alignment, outputs are saved as <code>*_aligned.tif</code> to prevent overwriting originals, and already-aligned files are skipped on subsequent runs.</li>' +
+            '<li>Non-overlapping borders are cropped automatically, so output dimensions are slightly smaller than the raw <code>1280×960</code> frame.</li>' +
+          '</ul>'
       },
       analysis: {
         title: 'Image Analysis',
